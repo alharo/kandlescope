@@ -7,6 +7,12 @@ import {
   isStablecoinPair,
 } from '../../server/engine/tradingAgents.mjs';
 import { analyzePerformance, learnAndApply } from '../../server/engine/learningEngine.mjs';
+import {
+  DEFAULT_ENGINE_SETTINGS,
+  SETTINGS_PRESETS,
+  getDefaultSettingsPayload,
+  applyConfigPatch,
+} from '../../server/engine/settings.mjs';
 
 const FEE_RATE = 0.001; // 0.10% taker fee
 const SLIPPAGE_RATE = 0.0003; // 0.03% slippage
@@ -150,10 +156,7 @@ function createInitialState() {
     equity: INITIAL_BALANCE,
     realizedPnl: 0,
     unrealizedPnl: 0,
-    autoTrade: true,
-    autoLearn: true,
-    activeStrategy: 'adaptive_meta',
-    tickIntervalMs: 8000,
+    ...DEFAULT_ENGINE_SETTINGS,
     tickCount: 0,
     lastTickAt: null,
     lastSource: 'init',
@@ -193,6 +196,8 @@ function getPublicState(state) {
     ...state,
     analytics: analyzePerformance(state),
     strategiesMeta: STRATEGY_META,
+    presets: SETTINGS_PRESETS,
+    defaultSettings: getDefaultSettingsPayload(),
   };
 }
 
@@ -369,7 +374,8 @@ async function closePosition(state, positionId, exitPriceOverride = null, exitRe
     `Close ${pos.side} ${pos.name} (${effectiveReason}) → ${sign}$${netPnl} (${sign}${pnlPct}%)`
   );
 
-  if (state.autoLearn && state.closedTrades.length % 5 === 0) {
+  const learnEvery = Math.max(2, state.autoLearnEvery || 5);
+  if (state.autoLearn && state.closedTrades.length > 0 && state.closedTrades.length % learnEvery === 0) {
     const { record } = learnAndApply(state, 'auto');
     pushEvent(
       state,
@@ -406,8 +412,8 @@ async function runTick(sid, state, auth, manual = false) {
   tickLocks.set(lockKey, true);
   try {
     const scanRes = await scanTradingView({
-      exchange: 'BINANCE',
-      quote: 'USDT',
+      exchange: state.scanExchange || 'BINANCE',
+      quote: state.scanQuote || 'USDT',
       sortBy: 'Value.Traded',
       sortOrder: 'desc',
       page: 1,
@@ -430,7 +436,8 @@ async function runTick(sid, state, auth, manual = false) {
       coinMap.set(c.ticker, c);
       coinByName.set(String(c.name || '').toUpperCase(), c);
     }
-    const tradableCoins = scanRes.coins.filter((c) => !isStablecoinPair(c) && c.quoteVolume >= 1000000);
+    const minPreVol = Math.min(1000000, state.activeParams.minVolumeUsd || 1000000);
+    const tradableCoins = scanRes.coins.filter((c) => !isStablecoinPair(c) && c.quoteVolume >= minPreVol);
     const lastCoins = tradableCoins.length > 0 ? tradableCoins : scanRes.coins;
     lastCoinsBySession.set(sid, lastCoins);
 
@@ -513,18 +520,19 @@ async function runTick(sid, state, auth, manual = false) {
           }
         }
 
+        const allowDecayExit = state.enableMomentumDecayExit !== false;
         if (pos.side === 'LONG') {
           if (live.close >= pos.takeProfit) toClose.push([pos.id, live.close, 'TAKE_PROFIT']);
           else if (live.close <= pos.stopLoss)
             toClose.push([pos.id, live.close, pos.trailingArmed ? 'TRAILING_STOP' : 'STOP_LOSS']);
-          else if (live.recommendAll - pos.entryRecommendAll <= -0.55 && movePct < -1.0)
+          else if (allowDecayExit && live.recommendAll - pos.entryRecommendAll <= -0.55 && movePct < -1.0)
             toClose.push([pos.id, live.close, 'MOMENTUM_DECAY']);
         } else {
           if (live.close >= pos.entryPrice * 1.98) toClose.push([pos.id, live.close, 'LIQUIDATED']);
           else if (live.close <= pos.takeProfit) toClose.push([pos.id, live.close, 'TAKE_PROFIT']);
           else if (live.close >= pos.stopLoss)
             toClose.push([pos.id, live.close, pos.trailingArmed ? 'TRAILING_STOP' : 'STOP_LOSS']);
-          else if (live.recommendAll - pos.entryRecommendAll >= 0.55 && movePct < -1.0)
+          else if (allowDecayExit && live.recommendAll - pos.entryRecommendAll >= 0.55 && movePct < -1.0)
             toClose.push([pos.id, live.close, 'MOMENTUM_DECAY']);
         }
       }
@@ -548,6 +556,7 @@ async function runTick(sid, state, auth, manual = false) {
       openTickers: state.openPositions.map((p) => p.ticker),
     };
 
+    const evalOptions = { tradeDirection: state.tradeDirection || 'BOTH' };
     const evals = lastCoins.slice(0, 35).map((coin) => ({
       coin,
       ev: evaluateCoin(
@@ -555,7 +564,8 @@ async function runTick(sid, state, auth, manual = false) {
         state.activeParams,
         state.strategyWeights,
         portfolioCtx,
-        state.activeStrategy
+        state.activeStrategy,
+        evalOptions
       ),
     }));
 
@@ -573,9 +583,10 @@ async function runTick(sid, state, auth, manual = false) {
     }
 
     if (state.autoTrade && isLiveFeed) {
+      const maxPerTick = state.maxEntriesPerTick || 2;
       let openedThisTick = 0;
       for (const item of evals) {
-        if (openedThisTick >= 2) break;
+        if (openedThisTick >= maxPerTick) break;
         if (state.openPositions.length >= state.activeParams.maxOpenPositions) break;
         if (state.openPositions.some((p) => p.ticker === item.coin.ticker)) continue;
         if (item.ev.approved) {
@@ -627,7 +638,8 @@ async function runWalkForwardSimulation(sid, state, rounds = 18) {
       state.activeParams,
       state.strategyWeights,
       { equity: state.equity, cash: state.cash, openCount: 0, openTickers: [] },
-      chosenStrat
+      chosenStrat,
+      { tradeDirection: state.tradeDirection || 'BOTH' }
     );
 
     const side = ev.signal === 'SHORT' ? 'SHORT' : 'LONG';
@@ -857,7 +869,8 @@ export async function onRequest(context) {
           state.activeParams,
           state.strategyWeights,
           portfolioCtx,
-          state.activeStrategy
+          state.activeStrategy,
+          { tradeDirection: state.tradeDirection || 'BOTH' }
         ),
       }));
 
@@ -917,7 +930,8 @@ export async function onRequest(context) {
           openCount: state.openPositions.length,
           openTickers: state.openPositions.map((p) => p.ticker),
         },
-        state.activeStrategy
+        state.activeStrategy,
+        { tradeDirection: state.tradeDirection || 'BOTH' }
       );
       const chosenSide = body.side === 'SHORT' ? 'SHORT' : 'LONG';
       ev.trader.side = chosenSide;
@@ -949,16 +963,14 @@ export async function onRequest(context) {
     if (pathname === '/api/paper/config' && request.method === 'POST') {
       const body = await readJsonBody(request);
       const state = await loadState(store, sid, auth);
-      if (typeof body.autoTrade === 'boolean') state.autoTrade = body.autoTrade;
-      if (typeof body.autoLearn === 'boolean') state.autoLearn = body.autoLearn;
-      if (typeof body.activeStrategy === 'string' && STRATEGY_META[body.activeStrategy]) {
-        state.activeStrategy = body.activeStrategy;
-      }
-      if (typeof body.maxOpenPositions === 'number') {
-        state.activeParams.maxOpenPositions = Math.max(1, Math.min(12, Math.round(body.maxOpenPositions)));
-      }
-      if (typeof body.tickIntervalMs === 'number') {
-        state.tickIntervalMs = Math.max(4000, Math.min(60000, body.tickIntervalMs));
+      const { changedKeys } = applyConfigPatch(state, body);
+      if (changedKeys.length > 0) {
+        pushEvent(
+          state,
+          'CONFIG',
+          'SETTINGS',
+          `Updated AI settings (${state.activeStrategy}, ${state.tradeDirection}, SL ${state.activeParams.slPct}% / TP ${state.activeParams.tpPct}%, Max ${state.activeParams.maxOpenPositions} pos).`
+        );
       }
       await saveState(store, sid, auth, state);
       return jsonResponse(200, { ok: true, state: getPublicState(state) }, resOpts);

@@ -262,7 +262,14 @@ export function isStablecoinPair(coin) {
 /**
  * Full 5-Stage Multi-Agent Evaluation for a Screened Coin
  */
-export function evaluateCoin(coin, params = DEFAULT_PARAMS, weights = DEFAULT_WEIGHTS, portfolio = {}, activeStrategy = 'adaptive_meta') {
+export function evaluateCoin(
+  coin,
+  params = DEFAULT_PARAMS,
+  weights = DEFAULT_WEIGHTS,
+  portfolio = {},
+  activeStrategy = 'adaptive_meta',
+  options = {}
+) {
   const nfi = scoreNfiX8(coin, params);
   const ta = scoreTradingAgents(coin, params);
   const jesse = scoreJesseTrend(coin, params);
@@ -301,8 +308,8 @@ export function evaluateCoin(coin, params = DEFAULT_PARAMS, weights = DEFAULT_WE
 
   // Trader Proposal (ATR-adaptive Stop-Loss & Take-Profit)
   const atrPct = coin.close > 0 ? (coin.atr / coin.close) * 100 : 2.2;
-  const slPct = clamp(round(Math.max(params.slPct, atrPct * 1.15), 2), 1.2, 6.5);
-  const tpPct = clamp(round(Math.max(params.tpPct, slPct * 1.85), 2), 2.5, 14.0);
+  const slPct = clamp(round(Math.max(params.slPct, Math.min(atrPct * 1.15, params.slPct * 1.6)), 2), 0.5, 15.0);
+  const tpPct = clamp(round(Math.max(params.tpPct, slPct * 1.15), 2), 1.0, 30.0);
   const side = chosen.signal === 'SHORT' ? 'SHORT' : chosen.signal === 'LONG' ? 'LONG' : 'HOLD';
   const entry = coin.close;
   const stopLoss = side === 'LONG' ? entry * (1 - slPct / 100) : side === 'SHORT' ? entry * (1 + slPct / 100) : null;
@@ -322,6 +329,20 @@ export function evaluateCoin(coin, params = DEFAULT_PARAMS, weights = DEFAULT_WE
     riskChecks.push({ label: 'Signal', ok: false, detail: 'Neutral (HOLD)' });
   } else {
     riskChecks.push({ label: 'Signal', ok: true, detail: `${side} (${conviction}%)` });
+  }
+
+  const tradeDirection = options.tradeDirection || 'BOTH';
+  if (tradeDirection !== 'BOTH') {
+    const dirOk =
+      side === 'HOLD' ||
+      (tradeDirection === 'LONG_ONLY' && side === 'LONG') ||
+      (tradeDirection === 'SHORT_ONLY' && side === 'SHORT');
+    if (!dirOk) riskPassed = false;
+    riskChecks.push({
+      label: 'Direction',
+      ok: dirOk,
+      detail: dirOk ? `${side} allowed` : `${tradeDirection.replace('_', ' ')} only`,
+    });
   }
 
   const volOk = coin.volatilityD <= params.maxVolatilityD;

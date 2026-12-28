@@ -82,7 +82,8 @@ const server = http.createServer(async (req, res) => {
           st.activeParams,
           st.strategyWeights,
           portfolioCtx,
-          st.activeStrategy
+          st.activeStrategy,
+          { tradeDirection: st.tradeDirection || 'BOTH' }
         );
         return {
           ...coin,

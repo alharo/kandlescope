@@ -6,6 +6,7 @@ import { LivePositionStage } from './components/LivePositionStage';
 import { ScreenerQuery, ScreenerTable } from './components/ScreenerTable';
 import { CoinDetailModal } from './components/CoinDetailModal';
 import { GoogleAuthModal } from './components/GoogleAuthModal';
+import { SettingsModal } from './components/SettingsModal';
 import { PaperPortfolio } from './components/PaperPortfolio';
 import { LearningLab } from './components/LearningLab';
 import { AuthState, PaperState, ScreenerCoin, ScreenerResponse, StrategyId } from './types/trading';
@@ -21,6 +22,7 @@ export default function App() {
   const [busyLearn, setBusyLearn] = useState(false);
   const [busySim, setBusySim] = useState(false);
   const [selectedCoin, setSelectedCoin] = useState<ScreenerCoin | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
   const [auth, setAuth] = useState<AuthState | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -95,9 +97,13 @@ export default function App() {
   useEffect(() => {
     fetchState();
     fetchAuth();
-    const id = setInterval(fetchState, 8000);
-    return () => clearInterval(id);
   }, [fetchState, fetchAuth]);
+
+  const pollIntervalMs = state?.tickIntervalMs ?? 8000;
+  useEffect(() => {
+    const id = setInterval(fetchState, pollIntervalMs);
+    return () => clearInterval(id);
+  }, [fetchState, pollIntervalMs]);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -112,16 +118,31 @@ export default function App() {
     return () => clearInterval(id);
   }, [tab, query, fetchScreener]);
 
-  const updateConfig = async (patch: Record<string, unknown>) => {
-    const res = await fetch('/api/paper/config', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(patch),
-    });
-    if (res.ok) {
-      const json = await res.json();
-      setState(json.state);
+  const updateConfig = async (patch: Record<string, unknown>): Promise<boolean> => {
+    try {
+      const res = await fetch('/api/paper/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      });
+      if (res.ok) {
+        const json = await res.json();
+        setState(json.state);
+        fetchScreener(query);
+        return true;
+      }
+      notify('Failed to update AI settings.');
+      return false;
+    } catch {
+      notify('Failed to update AI settings.');
+      return false;
     }
+  };
+
+  const handleSaveSettings = async (patch: Record<string, unknown>): Promise<boolean> => {
+    const ok = await updateConfig(patch);
+    if (ok) notify('Trading AI settings saved & applied.');
+    return ok;
   };
 
   const handleManualTick = async () => {
@@ -238,6 +259,7 @@ export default function App() {
         onChangeStrategy={(s: StrategyId) => updateConfig({ activeStrategy: s })}
         onManualTick={handleManualTick}
         onReset={handleReset}
+        onOpenSettings={() => setSettingsOpen(true)}
         onOpenAuth={() => {
           fetchAuth();
           setAuthOpen(true);
@@ -355,6 +377,7 @@ export default function App() {
               onSimulate={handleSimulate}
               onTightenStop={handleTightenStop}
               onClosePosition={handleClosePosition}
+              onOpenSettings={() => setSettingsOpen(true)}
             />
           )}
         </section>
@@ -364,6 +387,13 @@ export default function App() {
         coin={selectedCoin}
         onClose={() => setSelectedCoin(null)}
         onPlaceOrder={handlePlaceOrder}
+      />
+
+      <SettingsModal
+        open={settingsOpen}
+        state={state}
+        onClose={() => setSettingsOpen(false)}
+        onSave={handleSaveSettings}
       />
 
       <GoogleAuthModal

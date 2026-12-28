@@ -169,7 +169,7 @@ export function LivePositionStage({
                 ? 'badge-bull'
                 : ev.type === 'OPEN_SHORT' || ev.type === 'SL_HIT'
                 ? 'badge-bear'
-                : ev.type === 'LEARN_APPLIED'
+                : ev.type === 'LEARN_APPLIED' || ev.type === 'CONFIG'
                 ? 'badge-violet'
                 : ev.type === 'TRAIL_ARMED' || ev.type === 'TRAIL_RAISED'
                 ? 'badge-amber'

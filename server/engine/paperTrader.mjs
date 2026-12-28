@@ -10,6 +10,12 @@ import {
   isStablecoinPair,
 } from './tradingAgents.mjs';
 import { analyzePerformance, learnAndApply } from './learningEngine.mjs';
+import {
+  DEFAULT_ENGINE_SETTINGS,
+  SETTINGS_PRESETS,
+  getDefaultSettingsPayload,
+  applyConfigPatch,
+} from './settings.mjs';
 import { authStore } from '../services/auth.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -37,10 +43,7 @@ function createInitialState() {
     equity: INITIAL_BALANCE,
     realizedPnl: 0,
     unrealizedPnl: 0,
-    autoTrade: true,
-    autoLearn: true,
-    activeStrategy: 'adaptive_meta',
-    tickIntervalMs: 8000,
+    ...DEFAULT_ENGINE_SETTINGS,
     tickCount: 0,
     lastTickAt: null,
     lastSource: 'init',
@@ -296,7 +299,8 @@ class PaperTrader {
       `Close ${pos.side} ${pos.name} (${effectiveReason}) → ${sign}$${netPnl} (${sign}${pnlPct}%)`
     );
 
-    if (this.state.autoLearn && this.state.closedTrades.length % 5 === 0) {
+    const learnEvery = Math.max(2, this.state.autoLearnEvery || 5);
+    if (this.state.autoLearn && this.state.closedTrades.length > 0 && this.state.closedTrades.length % learnEvery === 0) {
       const { record } = learnAndApply(this.state, 'auto');
       this.pushEvent(
         'LEARN_APPLIED',
@@ -332,8 +336,8 @@ class PaperTrader {
     this.running = true;
     try {
       const scanRes = await scanTradingView({
-        exchange: 'BINANCE',
-        quote: 'USDT',
+        exchange: this.state.scanExchange || 'BINANCE',
+        quote: this.state.scanQuote || 'USDT',
         sortBy: 'Value.Traded',
         sortOrder: 'desc',
         page: 1,
@@ -356,7 +360,8 @@ class PaperTrader {
         coinMap.set(c.ticker, c);
         coinByName.set(String(c.name || '').toUpperCase(), c);
       }
-      const tradableCoins = scanRes.coins.filter((c) => !isStablecoinPair(c) && c.quoteVolume >= 1000000);
+      const minPreVol = Math.min(1000000, this.state.activeParams.minVolumeUsd || 1000000);
+      const tradableCoins = scanRes.coins.filter((c) => !isStablecoinPair(c) && c.quoteVolume >= minPreVol);
       this.lastCoins = tradableCoins.length > 0 ? tradableCoins : scanRes.coins;
 
       if (isLiveFeed) {
@@ -441,18 +446,19 @@ class PaperTrader {
           }
 
           // Exit conditions
+          const allowDecayExit = this.state.enableMomentumDecayExit !== false;
           if (pos.side === 'LONG') {
             if (live.close >= pos.takeProfit) toClose.push([pos.id, live.close, 'TAKE_PROFIT']);
             else if (live.close <= pos.stopLoss)
               toClose.push([pos.id, live.close, pos.trailingArmed ? 'TRAILING_STOP' : 'STOP_LOSS']);
-            else if (live.recommendAll - pos.entryRecommendAll <= -0.55 && movePct < -1.0)
+            else if (allowDecayExit && live.recommendAll - pos.entryRecommendAll <= -0.55 && movePct < -1.0)
               toClose.push([pos.id, live.close, 'MOMENTUM_DECAY']);
           } else {
             if (live.close >= pos.entryPrice * 1.98) toClose.push([pos.id, live.close, 'LIQUIDATED']);
             else if (live.close <= pos.takeProfit) toClose.push([pos.id, live.close, 'TAKE_PROFIT']);
             else if (live.close >= pos.stopLoss)
               toClose.push([pos.id, live.close, pos.trailingArmed ? 'TRAILING_STOP' : 'STOP_LOSS']);
-            else if (live.recommendAll - pos.entryRecommendAll >= 0.55 && movePct < -1.0)
+            else if (allowDecayExit && live.recommendAll - pos.entryRecommendAll >= 0.55 && movePct < -1.0)
               toClose.push([pos.id, live.close, 'MOMENTUM_DECAY']);
           }
         }
@@ -476,6 +482,7 @@ class PaperTrader {
         openTickers: this.state.openPositions.map((p) => p.ticker),
       };
 
+      const evalOptions = { tradeDirection: this.state.tradeDirection || 'BOTH' };
       const evals = this.lastCoins.slice(0, 35).map((coin) => ({
         coin,
         ev: evaluateCoin(
@@ -483,7 +490,8 @@ class PaperTrader {
           this.state.activeParams,
           this.state.strategyWeights,
           portfolioCtx,
-          this.state.activeStrategy
+          this.state.activeStrategy,
+          evalOptions
         ),
       }));
 
@@ -503,9 +511,10 @@ class PaperTrader {
 
       // 3. Auto-open positions if enabled
       if (this.state.autoTrade && isLiveFeed) {
+        const maxPerTick = this.state.maxEntriesPerTick || 2;
         let openedThisTick = 0;
         for (const item of evals) {
-          if (openedThisTick >= 2) break;
+          if (openedThisTick >= maxPerTick) break;
           if (this.state.openPositions.length >= this.state.activeParams.maxOpenPositions) break;
           if (this.state.openPositions.some((p) => p.ticker === item.coin.ticker)) continue;
           if (item.ev.approved) {
@@ -554,7 +563,8 @@ class PaperTrader {
         this.state.activeParams,
         this.state.strategyWeights,
         { equity: this.state.equity, cash: this.state.cash, openCount: 0, openTickers: [] },
-        chosenStrat
+        chosenStrat,
+        { tradeDirection: this.state.tradeDirection || 'BOTH' }
       );
 
       const side = ev.signal === 'SHORT' ? 'SHORT' : 'LONG';
@@ -683,7 +693,8 @@ class PaperTrader {
         openCount: this.state.openPositions.length,
         openTickers: this.state.openPositions.map((p) => p.ticker),
       },
-      this.state.activeStrategy
+      this.state.activeStrategy,
+      { tradeDirection: this.state.tradeDirection || 'BOTH' }
     );
 
     const chosenSide = side === 'SHORT' ? 'SHORT' : 'LONG';
@@ -699,17 +710,16 @@ class PaperTrader {
   }
 
   updateConfig(patch = {}) {
-    if (typeof patch.autoTrade === 'boolean') this.state.autoTrade = patch.autoTrade;
-    if (typeof patch.autoLearn === 'boolean') this.state.autoLearn = patch.autoLearn;
-    if (typeof patch.activeStrategy === 'string' && STRATEGY_META[patch.activeStrategy]) {
-      this.state.activeStrategy = patch.activeStrategy;
-    }
-    if (typeof patch.maxOpenPositions === 'number') {
-      this.state.activeParams.maxOpenPositions = Math.max(1, Math.min(12, Math.round(patch.maxOpenPositions)));
-    }
-    if (typeof patch.tickIntervalMs === 'number') {
-      this.state.tickIntervalMs = Math.max(4000, Math.min(60000, patch.tickIntervalMs));
+    const { tickIntervalChanged, changedKeys } = applyConfigPatch(this.state, patch);
+    if (tickIntervalChanged) {
       this.startLoop();
+    }
+    if (changedKeys.length > 0) {
+      this.pushEvent(
+        'CONFIG',
+        'SETTINGS',
+        `Updated AI settings (${this.state.activeStrategy}, ${this.state.tradeDirection}, SL ${this.state.activeParams.slPct}% / TP ${this.state.activeParams.tpPct}%, Max ${this.state.activeParams.maxOpenPositions} pos).`
+      );
     }
     this.saveState();
     return this.getPublicState();
@@ -738,6 +748,8 @@ class PaperTrader {
       ...this.state,
       analytics,
       strategiesMeta: STRATEGY_META,
+      presets: SETTINGS_PRESETS,
+      defaultSettings: getDefaultSettingsPayload(),
     };
   }
 

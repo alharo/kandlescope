@@ -1,4 +1,5 @@
 export type StrategyId = 'nfi_x8' | 'trading_agents' | 'jesse_trend' | 'adaptive_meta';
+export type TradeDirection = 'BOTH' | 'LONG_ONLY' | 'SHORT_ONLY';
 
 export interface StrategyMeta {
   id: StrategyId;
@@ -192,7 +193,8 @@ export interface EventItem {
     | 'TP_HIT'
     | 'SL_HIT'
     | 'AGENT_EXIT'
-    | 'LEARN_APPLIED';
+    | 'LEARN_APPLIED'
+    | 'CONFIG';
   ticker: string;
   message: string;
 }
@@ -299,6 +301,41 @@ export interface GenerationRecord {
   changes: string[];
 }
 
+export interface SettingsPreset {
+  id: string;
+  name: string;
+  description: string;
+  engine: {
+    autoTrade?: boolean;
+    autoLearn?: boolean;
+    autoLearnEvery?: number;
+    activeStrategy?: StrategyId;
+    tickIntervalMs?: number;
+    tradeDirection?: TradeDirection;
+    maxEntriesPerTick?: number;
+    scanExchange?: string;
+    scanQuote?: string;
+    enableMomentumDecayExit?: boolean;
+  };
+  activeParams: ActiveParams;
+  strategyWeights: Record<string, number>;
+}
+
+export interface DefaultSettings {
+  autoTrade: boolean;
+  autoLearn: boolean;
+  autoLearnEvery: number;
+  activeStrategy: StrategyId;
+  tickIntervalMs: number;
+  tradeDirection: TradeDirection;
+  maxEntriesPerTick: number;
+  scanExchange: string;
+  scanQuote: string;
+  enableMomentumDecayExit: boolean;
+  activeParams: ActiveParams;
+  strategyWeights: Record<string, number>;
+}
+
 export interface PaperState {
   initialBalance: number;
   cash: number;
@@ -307,8 +344,14 @@ export interface PaperState {
   unrealizedPnl: number;
   autoTrade: boolean;
   autoLearn: boolean;
+  autoLearnEvery: number;
   activeStrategy: StrategyId;
   tickIntervalMs: number;
+  tradeDirection: TradeDirection;
+  maxEntriesPerTick: number;
+  scanExchange: string;
+  scanQuote: string;
+  enableMomentumDecayExit: boolean;
   tickCount: number;
   lastTickAt: number | null;
   lastSource: string;
@@ -324,6 +367,8 @@ export interface PaperState {
   generations: GenerationRecord[];
   analytics: LearningAnalytics;
   strategiesMeta: Record<StrategyId, StrategyMeta>;
+  presets?: Record<string, SettingsPreset>;
+  defaultSettings?: DefaultSettings;
 }
 
 export interface AuthUser {

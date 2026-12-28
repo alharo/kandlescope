@@ -1,4 +1,4 @@
-import { Brain, FlaskConical, ShieldCheck, Trophy, Zap } from 'lucide-react';
+import { Brain, FlaskConical, ShieldCheck, SlidersHorizontal, Trophy, Zap } from 'lucide-react';
 import { PaperState } from '../types/trading';
 import { fmtPct, fmtStrategyShort, fmtTime, fmtUsd, toEnglishText } from '../utils/format';
 
@@ -10,6 +10,7 @@ interface LearningLabProps {
   onSimulate: () => void;
   onTightenStop: (id: string) => void;
   onClosePosition: (id: string) => void;
+  onOpenSettings: () => void;
 }
 
 export function LearningLab({
@@ -20,6 +21,7 @@ export function LearningLab({
   onSimulate,
   onTightenStop,
   onClosePosition,
+  onOpenSettings,
 }: LearningLabProps) {
   const analytics = state.analytics;
   const leaderboard = analytics?.strategyLeaderboard || [];
@@ -38,6 +40,10 @@ export function LearningLab({
               Active Learned Parameters
             </span>
             <div style={{ display: 'flex', gap: 6 }}>
+              <button type="button" className="btn btn-sm" onClick={onOpenSettings} title="Configure Trading AI settings">
+                <SlidersHorizontal size={11} />
+                Settings
+              </button>
               <button type="button" className="btn btn-sm btn-amber" disabled={busySim || busyLearn} onClick={onSimulate}>
                 <FlaskConical size={11} className={busySim ? 'spin' : ''} />
                 {busySim ? 'Simulating...' : 'Walk-Forward Sim'}

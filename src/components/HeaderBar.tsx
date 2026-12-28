@@ -1,4 +1,4 @@
-import { Activity, Brain, Play, Pause, RefreshCw, RotateCcw, Radar } from 'lucide-react';
+import { Activity, Brain, Play, Pause, RefreshCw, RotateCcw, Radar, SlidersHorizontal } from 'lucide-react';
 import { AuthState, PaperState, StrategyId } from '../types/trading';
 import { fmtPct, fmtUsd, fmtStrategyShort } from '../utils/format';
 import { GoogleLogo } from './GoogleAuthModal';
@@ -15,6 +15,7 @@ interface HeaderBarProps {
   onChangeStrategy: (s: StrategyId) => void;
   onManualTick: () => void;
   onReset: () => void;
+  onOpenSettings: () => void;
   onOpenAuth: () => void;
 }
 
@@ -30,6 +31,7 @@ export function HeaderBar({
   onChangeStrategy,
   onManualTick,
   onReset,
+  onOpenSettings,
   onOpenAuth,
 }: HeaderBarProps) {
   const equity = state?.equity ?? 100000;
@@ -97,7 +99,7 @@ export function HeaderBar({
             type="button"
             className={`toggle-btn ${state?.autoLearn ? 'active-amber' : ''}`}
             onClick={onToggleAutoLearn}
-            title="Automatically re-analyze and optimize parameters every 5 closed trades"
+            title={`Automatically re-analyze and optimize parameters every ${state?.autoLearnEvery ?? 5} closed trades`}
           >
             <Brain size={11} />
             Auto-Learn: {state?.autoLearn ? 'ON' : 'OFF'}
@@ -111,6 +113,16 @@ export function HeaderBar({
           >
             <RefreshCw size={11} className={busyTick ? 'spin' : ''} />
             Scan Now
+          </button>
+
+          <button
+            type="button"
+            className="btn"
+            onClick={onOpenSettings}
+            title="Configure Trading AI engine, risk, filters, and strategy weights"
+          >
+            <SlidersHorizontal size={11} />
+            Settings
           </button>
 
           <button
