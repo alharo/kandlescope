@@ -108,7 +108,7 @@ export interface ScreenerCoin {
 }
 
 export interface ScreenerResponse {
-  source: 'tradingview' | 'binance_fallback' | 'offline_sim';
+  source: 'tradingview' | 'binance_fallback' | 'okx_fallback' | 'kucoin_fallback' | 'offline_sim';
   totalCount: number;
   page: number;
   limit: number;
@@ -328,45 +328,15 @@ export interface PaperState {
 
 export interface AuthUser {
   id: string;
-  provider: 'google' | 'local';
+  provider: 'google';
   email: string;
   name: string;
   picture: string;
   signedInAt: number;
 }
 
-export type BrokerProvider = 'none' | 'alpaca_paper' | 'binance_testnet';
-
-export interface BrokerAccountSummary {
-  provider: BrokerProvider;
-  accountNumber: string;
-  status: string;
-  equity: number;
-  cash: number;
-  buyingPower: number;
-  btcFree?: number;
-  currency: string;
-}
-
-export interface ConnectionState {
+export interface AuthState {
   googleClientId: string;
+  clientIdManagedByEnv: boolean;
   activeUser: AuthUser | null;
-  users: AuthUser[];
-  broker: {
-    provider: BrokerProvider;
-    apiKeyMasked: string;
-    hasApiKey: boolean;
-    hasApiSecret: boolean;
-    mirrorOrders: boolean;
-    connected: boolean;
-    lastCheckedAt: number | null;
-    lastError: string | null;
-    accountSummary: BrokerAccountSummary | null;
-  };
-  webhook: {
-    token: string;
-    enabled: boolean;
-    receivedCount: number;
-    lastReceivedAt: number | null;
-  };
 }

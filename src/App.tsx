@@ -5,10 +5,10 @@ import { LiveAgentAnimation } from './components/LiveAgentAnimation';
 import { LivePositionStage } from './components/LivePositionStage';
 import { ScreenerQuery, ScreenerTable } from './components/ScreenerTable';
 import { CoinDetailModal } from './components/CoinDetailModal';
-import { ConnectModal } from './components/ConnectModal';
+import { GoogleAuthModal } from './components/GoogleAuthModal';
 import { PaperPortfolio } from './components/PaperPortfolio';
 import { LearningLab } from './components/LearningLab';
-import { ConnectionState, PaperState, ScreenerCoin, ScreenerResponse, StrategyId } from './types/trading';
+import { AuthState, PaperState, ScreenerCoin, ScreenerResponse, StrategyId } from './types/trading';
 
 type TabKey = 'screener' | 'portfolio' | 'learning';
 
@@ -21,8 +21,8 @@ export default function App() {
   const [busyLearn, setBusyLearn] = useState(false);
   const [busySim, setBusySim] = useState(false);
   const [selectedCoin, setSelectedCoin] = useState<ScreenerCoin | null>(null);
-  const [connectOpen, setConnectOpen] = useState(false);
-  const [connections, setConnections] = useState<ConnectionState | null>(null);
+  const [authOpen, setAuthOpen] = useState(false);
+  const [auth, setAuth] = useState<AuthState | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   const [query, setQuery] = useState<ScreenerQuery>({
@@ -80,24 +80,24 @@ export default function App() {
     }
   }, []);
 
-  const fetchConnections = useCallback(async () => {
+  const fetchAuth = useCallback(async () => {
     try {
-      const res = await fetch('/api/connections');
+      const res = await fetch('/api/auth/me');
       if (res.ok) {
         const json = await res.json();
-        setConnections(json);
+        setAuth(json);
       }
     } catch {
-      // Backend may need restart for new connection routes
+      // Backend may still be starting
     }
   }, []);
 
   useEffect(() => {
     fetchState();
-    fetchConnections();
-    const id = setInterval(fetchState, 4000);
+    fetchAuth();
+    const id = setInterval(fetchState, 8000);
     return () => clearInterval(id);
-  }, [fetchState, fetchConnections]);
+  }, [fetchState, fetchAuth]);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -108,7 +108,7 @@ export default function App() {
 
   useEffect(() => {
     if (tab !== 'screener') return;
-    const id = setInterval(() => fetchScreener(query), 12000);
+    const id = setInterval(() => fetchScreener(query), 15000);
     return () => clearInterval(id);
   }, [tab, query, fetchScreener]);
 
@@ -228,7 +228,7 @@ export default function App() {
     <div className="app-shell">
       <HeaderBar
         state={state}
-        connections={connections}
+        auth={auth}
         screenerSource={screener?.source || state?.lastSource || 'tradingview'}
         totalScreened={screener?.totalCount || state?.lastTotalMarketCount || 0}
         busyTick={busyTick}
@@ -238,9 +238,9 @@ export default function App() {
         onChangeStrategy={(s: StrategyId) => updateConfig({ activeStrategy: s })}
         onManualTick={handleManualTick}
         onReset={handleReset}
-        onOpenConnect={() => {
-          fetchConnections();
-          setConnectOpen(true);
+        onOpenAuth={() => {
+          fetchAuth();
+          setAuthOpen(true);
         }}
       />
 
@@ -366,12 +366,12 @@ export default function App() {
         onPlaceOrder={handlePlaceOrder}
       />
 
-      <ConnectModal
-        open={connectOpen}
-        connections={connections}
-        onClose={() => setConnectOpen(false)}
-        onUpdated={(nextConn, nextState) => {
-          setConnections(nextConn);
+      <GoogleAuthModal
+        open={authOpen}
+        auth={auth}
+        onClose={() => setAuthOpen(false)}
+        onUpdated={(nextAuth, nextState) => {
+          setAuth(nextAuth);
           if (nextState) setState(nextState);
         }}
         onNotify={notify}

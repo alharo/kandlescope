@@ -1,10 +1,11 @@
-import { Activity, Brain, Link2, Play, Pause, RefreshCw, RotateCcw, Radar } from 'lucide-react';
-import { ConnectionState, PaperState, StrategyId } from '../types/trading';
+import { Activity, Brain, Play, Pause, RefreshCw, RotateCcw, Radar } from 'lucide-react';
+import { AuthState, PaperState, StrategyId } from '../types/trading';
 import { fmtPct, fmtUsd, fmtStrategyShort } from '../utils/format';
+import { GoogleLogo } from './GoogleAuthModal';
 
 interface HeaderBarProps {
   state: PaperState | null;
-  connections: ConnectionState | null;
+  auth: AuthState | null;
   screenerSource: string;
   totalScreened: number;
   busyTick: boolean;
@@ -14,12 +15,12 @@ interface HeaderBarProps {
   onChangeStrategy: (s: StrategyId) => void;
   onManualTick: () => void;
   onReset: () => void;
-  onOpenConnect: () => void;
+  onOpenAuth: () => void;
 }
 
 export function HeaderBar({
   state,
-  connections,
+  auth,
   screenerSource,
   totalScreened,
   busyTick,
@@ -29,7 +30,7 @@ export function HeaderBar({
   onChangeStrategy,
   onManualTick,
   onReset,
-  onOpenConnect,
+  onOpenAuth,
 }: HeaderBarProps) {
   const equity = state?.equity ?? 100000;
   const cash = state?.cash ?? 100000;
@@ -46,7 +47,11 @@ export function HeaderBar({
   const sourceText = isTV
     ? `TradingView Live · ${totalScreened.toLocaleString('en-US')} crypto`
     : screenerSource === 'binance_fallback'
-    ? `Binance Fallback · ${totalScreened.toLocaleString('en-US')} pairs`
+    ? `Binance Live · ${totalScreened.toLocaleString('en-US')} pairs`
+    : screenerSource === 'okx_fallback'
+    ? `OKX Live · ${totalScreened.toLocaleString('en-US')} pairs`
+    : screenerSource === 'kucoin_fallback'
+    ? `KuCoin Live · ${totalScreened.toLocaleString('en-US')} pairs`
     : `Offline Sim · ${totalScreened.toLocaleString('en-US')} pairs`;
 
   return (
@@ -118,42 +123,59 @@ export function HeaderBar({
             Reset
           </button>
 
-          <button
-            type="button"
-            className={`btn ${connections?.activeUser || connections?.broker.connected ? 'btn-bull' : ''}`}
-            onClick={onOpenConnect}
-            title="Sign in with Google, connect Alpaca/Binance paper broker, or configure TradingView webhook"
-          >
-            <Link2 size={11} />
-            {connections?.activeUser
-              ? connections.activeUser.name.split(' ')[0]
-              : 'Connect'}
-            {connections?.broker.connected && (
-              <span
-                style={{
-                  width: 6,
-                  height: 6,
-                  borderRadius: '50%',
-                  background: '#10B981',
-                  display: 'inline-block',
-                }}
-              />
-            )}
-          </button>
+          {auth?.activeUser ? (
+            <button
+              type="button"
+              className="btn btn-bull"
+              onClick={onOpenAuth}
+              title={`Signed in with Google (${auth.activeUser.email})`}
+            >
+              {auth.activeUser.picture ? (
+                <img
+                  src={auth.activeUser.picture}
+                  alt={auth.activeUser.name}
+                  referrerPolicy="no-referrer"
+                  style={{ width: 16, height: 16, borderRadius: '50%', flexShrink: 0 }}
+                />
+              ) : (
+                <span
+                  style={{
+                    width: 16,
+                    height: 16,
+                    borderRadius: '50%',
+                    background: 'var(--cyan-bg)',
+                    border: '1px solid var(--cyan-border)',
+                    display: 'grid',
+                    placeItems: 'center',
+                    fontSize: 9,
+                    fontWeight: 700,
+                    color: 'var(--cyan)',
+                    flexShrink: 0,
+                  }}
+                >
+                  {auth.activeUser.name.slice(0, 1).toUpperCase()}
+                </span>
+              )}
+              {auth.activeUser.name.split(' ')[0]}
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn"
+              onClick={onOpenAuth}
+              title="Sign in with Google"
+            >
+              <GoogleLogo size={12} />
+              Sign in with Google
+            </button>
+          )}
         </div>
       </div>
 
       <div className="kpi-strip">
         <div className="kpi-cell">
           <div className="kpi-stack">
-            <span className="kpi-label">
-              Paper Equity
-              {connections?.broker.connected && (
-                <span className="pos" style={{ marginLeft: 4, fontSize: 9.5, fontWeight: 700 }}>
-                  · {connections.broker.provider === 'alpaca_paper' ? 'Alpaca' : 'Binance'}
-                </span>
-              )}
-            </span>
+            <span className="kpi-label">Paper Equity</span>
             <span className="kpi-val">{fmtUsd(equity)}</span>
           </div>
           <span className={`kpi-sub ${totalReturnPct >= 0 ? 'pos' : 'neg'}`}>

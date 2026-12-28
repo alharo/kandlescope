@@ -7,7 +7,6 @@ import {
   isStablecoinPair,
 } from '../../server/engine/tradingAgents.mjs';
 import { analyzePerformance, learnAndApply } from '../../server/engine/learningEngine.mjs';
-import { testBrokerConnection, mirrorBrokerOrder } from '../../server/services/brokerSync.mjs';
 
 const FEE_RATE = 0.001; // 0.10% taker fee
 const SLIPPAGE_RATE = 0.0003; // 0.03% slippage
@@ -37,22 +36,6 @@ function randomHex(byteLen = 12) {
   const bytes = new Uint8Array(byteLen);
   globalThis.crypto.getRandomValues(bytes);
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-}
-
-async function sha256Hex(text, len = 16) {
-  const buf = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
-  return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0'))
-    .join('')
-    .slice(0, len);
-}
-
-function genWebhookToken() {
-  return `tv_wh_${randomHex(12)}`;
-}
-
-function maskKey(k) {
-  if (!k || k.length < 8) return k ? '••••' : '';
-  return `${k.slice(0, 4)}••••${k.slice(-4)}`;
 }
 
 function parseCookie(header, name) {
@@ -132,66 +115,31 @@ function createStorage(env) {
   };
 }
 
-function defaultConnections(env) {
+function defaultAuth() {
   return {
-    googleClientId: env?.GOOGLE_CLIENT_ID || '',
+    googleClientId: '',
     activeUser: null,
-    users: [],
-    broker: {
-      provider: 'none',
-      apiKey: '',
-      apiSecret: '',
-      mirrorOrders: false,
-      connected: false,
-      lastCheckedAt: null,
-      lastError: null,
-      accountSummary: null,
-    },
-    webhook: {
-      token: genWebhookToken(),
-      enabled: true,
-      receivedCount: 0,
-      lastReceivedAt: null,
-    },
   };
 }
 
-function normalizeConnections(raw, env) {
-  const def = defaultConnections(env);
-  if (!raw || typeof raw !== 'object') return def;
+function normalizeAuth(raw) {
+  if (!raw || typeof raw !== 'object') return defaultAuth();
+  const activeUser = raw.activeUser?.provider === 'google' ? raw.activeUser : null;
   return {
-    ...def,
-    ...raw,
-    googleClientId: raw.googleClientId || env?.GOOGLE_CLIENT_ID || '',
-    broker: { ...def.broker, ...(raw.broker || {}) },
-    webhook: { ...def.webhook, ...(raw.webhook || {}) },
-    users: Array.isArray(raw.users) ? raw.users : [],
+    googleClientId: typeof raw.googleClientId === 'string' ? raw.googleClientId.trim() : '',
+    activeUser,
   };
 }
 
-function getPublicConnections(conn) {
-  const b = conn.broker;
+function getEffectiveClientId(auth, env) {
+  return (env?.GOOGLE_CLIENT_ID || '').trim() || (auth?.googleClientId || '').trim();
+}
+
+function getPublicAuth(auth, env) {
   return {
-    googleClientId: conn.googleClientId || '',
-    activeUser: conn.activeUser,
-    users: conn.users,
-    broker: {
-      provider: b.provider,
-      apiKeyMasked: maskKey(b.apiKey),
-      hasApiKey: Boolean(b.apiKey),
-      hasApiSecret: Boolean(b.apiSecret),
-      mirrorOrders: Boolean(b.mirrorOrders),
-      connected: Boolean(b.connected),
-      lastCheckedAt: b.lastCheckedAt,
-      lastError: b.lastError,
-      accountSummary: b.accountSummary,
-    },
-    webhook: {
-      token: conn.webhook.token,
-      enabled: Boolean(conn.webhook.enabled),
-      receivedCount: conn.webhook.receivedCount || 0,
-      lastReceivedAt: conn.webhook.lastReceivedAt || null,
-    },
+    googleClientId: getEffectiveClientId(auth, env),
+    clientIdManagedByEnv: Boolean((env?.GOOGLE_CLIENT_ID || '').trim()),
+    activeUser: auth?.activeUser || null,
   };
 }
 
@@ -266,22 +214,18 @@ function recomputeEquity(state) {
   let positionsValue = 0;
   let unrealized = 0;
   for (const pos of state.openPositions) {
-    if (pos.side === 'LONG') {
-      const pnl = (pos.currentPrice - pos.entryPrice) * pos.qty;
-      pos.unrealizedPnl = round(pnl, 2);
-      pos.unrealizedPnlPct = round(((pos.currentPrice - pos.entryPrice) / pos.entryPrice) * 100, 2);
-      positionsValue += pos.notional + pnl;
-      unrealized += pnl;
-    } else {
-      const pnl = (pos.entryPrice - pos.currentPrice) * pos.qty;
-      pos.unrealizedPnl = round(pnl, 2);
-      pos.unrealizedPnlPct = round(((pos.entryPrice - pos.currentPrice) / pos.entryPrice) * 100, 2);
-      positionsValue += pos.notional + pnl;
-      unrealized += pnl;
-    }
+    const rawPnl =
+      pos.side === 'LONG'
+        ? (pos.currentPrice - pos.entryPrice) * pos.qty
+        : (pos.entryPrice - pos.currentPrice) * pos.qty;
+    const clampedPnl = Math.max(-pos.notional, rawPnl);
+    pos.unrealizedPnl = round(clampedPnl, 2);
+    pos.unrealizedPnlPct = pos.notional > 0 ? round((clampedPnl / pos.notional) * 100, 2) : 0;
+    positionsValue += Math.max(0, pos.notional + clampedPnl);
+    unrealized += clampedPnl;
   }
   state.unrealizedPnl = round(unrealized, 2);
-  state.equity = round(state.cash + positionsValue, 2);
+  state.equity = round(Math.max(0, state.cash + positionsValue), 2);
   state.equityCurve.push({
     t: Date.now(),
     equity: state.equity,
@@ -292,28 +236,7 @@ function recomputeEquity(state) {
   }
 }
 
-async function syncToBroker(state, conn, ticker, side, notionalUsd) {
-  const broker = conn?.broker;
-  if (!broker?.connected || !broker?.mirrorOrders || broker.provider === 'none') return;
-  try {
-    const res = await mirrorBrokerOrder(broker, { ticker, side, notionalUsd });
-    if (!res || res.skipped) return;
-    if (res.ok) {
-      pushEvent(
-        state,
-        side === 'BUY' || side === 'LONG' ? 'OPEN_LONG' : 'OPEN_SHORT',
-        res.symbol || ticker,
-        `[BROKER SYNC] ${broker.provider === 'alpaca_paper' ? 'Alpaca Paper' : 'Binance Testnet'} ${res.side.toUpperCase()} ${res.symbol} $${res.notional} (${res.status || 'SUBMITTED'})`
-      );
-    } else {
-      pushEvent(state, 'SCAN', ticker, `[BROKER SYNC FAILED] ${res.error}`);
-    }
-  } catch (err) {
-    pushEvent(state, 'SCAN', ticker, `[BROKER SYNC ERROR] ${err.message}`);
-  }
-}
-
-async function openPositionFromEval(state, conn, coin, ev, sourceLabel = 'AUTO') {
+async function openPositionFromEval(state, coin, ev, sourceLabel = 'AUTO') {
   const { trader } = ev;
   const side = trader.side === 'SHORT' ? 'SHORT' : 'LONG';
   const notional = Math.min(trader.allocationUsd || 5000, state.cash * 0.92);
@@ -371,14 +294,13 @@ async function openPositionFromEval(state, conn, coin, ev, sourceLabel = 'AUTO')
     state,
     side === 'LONG' ? 'OPEN_LONG' : 'OPEN_SHORT',
     coin.name,
-    `${sourceLabel === 'MANUAL' ? '[Manual] ' : sourceLabel === 'WEBHOOK' ? '[TV Webhook] ' : ''}${side} ${coin.name} @ ${fillPrice.toPrecision(6)} ($${round(notional, 0).toLocaleString('en-US')}) via ${STRATEGY_META[ev.leadStrategy]?.name || ev.leadStrategy}`,
+    `${sourceLabel === 'MANUAL' ? '[Manual] ' : ''}${side} ${coin.name} @ ${fillPrice.toPrecision(6)} ($${round(notional, 0).toLocaleString('en-US')}) via ${STRATEGY_META[ev.leadStrategy]?.name || ev.leadStrategy}`,
     { conviction: ev.conviction, rr: trader.rrRatio }
   );
-  await syncToBroker(state, conn, coin.ticker, side, notional);
   return { ok: true, position: pos };
 }
 
-async function closePosition(state, conn, positionId, exitPriceOverride = null, exitReason = 'MANUAL_CLOSE') {
+async function closePosition(state, positionId, exitPriceOverride = null, exitReason = 'MANUAL_CLOSE') {
   const idx = state.openPositions.findIndex((p) => p.id === positionId);
   if (idx === -1) return { ok: false, error: 'Position not found.' };
   const pos = state.openPositions[idx];
@@ -391,11 +313,15 @@ async function closePosition(state, conn, positionId, exitPriceOverride = null, 
     pos.side === 'LONG'
       ? (fillExit - pos.entryPrice) * pos.qty
       : (pos.entryPrice - fillExit) * pos.qty;
-  const netPnl = round(grossPnl - exitFee - (pos.entryFee || 0), 2);
-  const pnlPct = round((netPnl / pos.notional) * 100, 2);
+  const rawProceeds = pos.notional + grossPnl - exitFee;
+  const liquidated = rawProceeds < 0;
+  const proceeds = Math.max(0, rawProceeds);
+  const effectiveReason = liquidated ? 'LIQUIDATED' : exitReason;
+  const netPnl = round(proceeds - pos.notional - (pos.entryFee || 0), 2);
+  const pnlPct = pos.notional > 0 ? round((netPnl / pos.notional) * 100, 2) : 0;
 
   state.openPositions.splice(idx, 1);
-  state.cash = round(state.cash + pos.notional + grossPnl - exitFee, 2);
+  state.cash = round(Math.max(0, state.cash + proceeds), 2);
   state.realizedPnl = round(state.realizedPnl + netPnl, 2);
 
   const closed = {
@@ -418,7 +344,7 @@ async function closePosition(state, conn, positionId, exitPriceOverride = null, 
     entryAdx: pos.entryAdx,
     entryRecommendAll: pos.entryRecommendAll,
     entryConviction: pos.entryConviction,
-    exitReason,
+    exitReason: effectiveReason,
     openedAt: pos.openedAt,
     closedAt: Date.now(),
   };
@@ -430,9 +356,9 @@ async function closePosition(state, conn, positionId, exitPriceOverride = null, 
 
   recomputeEquity(state);
   const eventType =
-    exitReason === 'TAKE_PROFIT'
+    effectiveReason === 'TAKE_PROFIT'
       ? 'TP_HIT'
-      : exitReason === 'TRAILING_STOP' || exitReason === 'STOP_LOSS'
+      : effectiveReason === 'TRAILING_STOP' || effectiveReason === 'STOP_LOSS' || effectiveReason === 'LIQUIDATED'
       ? 'SL_HIT'
       : 'AGENT_EXIT';
   const sign = netPnl >= 0 ? '+' : '';
@@ -440,9 +366,8 @@ async function closePosition(state, conn, positionId, exitPriceOverride = null, 
     state,
     eventType,
     pos.name,
-    `Close ${pos.side} ${pos.name} (${exitReason}) → ${sign}$${netPnl} (${sign}${pnlPct}%)`
+    `Close ${pos.side} ${pos.name} (${effectiveReason}) → ${sign}$${netPnl} (${sign}${pnlPct}%)`
   );
-  await syncToBroker(state, conn, pos.ticker, pos.side === 'LONG' ? 'SELL' : 'BUY', pos.notional);
 
   if (state.autoLearn && state.closedTrades.length % 5 === 0) {
     const { record } = learnAndApply(state, 'auto');
@@ -475,8 +400,8 @@ function tightenTrailingStop(state, positionId) {
   return { ok: true, position: pos };
 }
 
-async function runTick(sid, state, conn, manual = false) {
-  const lockKey = `${sid}:${conn.activeUser?.id || 'default'}`;
+async function runTick(sid, state, auth, manual = false) {
+  const lockKey = `${sid}:${auth?.activeUser?.id || 'default'}`;
   if (tickLocks.get(lockKey)) return false;
   tickLocks.set(lockKey, true);
   try {
@@ -498,92 +423,122 @@ async function runTick(sid, state, conn, manual = false) {
     }
     state.lastWarning = scanRes.warning || null;
 
+    const isLiveFeed = scanRes.source !== 'offline_sim';
     const coinMap = new Map();
-    for (const c of scanRes.coins) coinMap.set(c.ticker, c);
+    const coinByName = new Map();
+    for (const c of scanRes.coins) {
+      coinMap.set(c.ticker, c);
+      coinByName.set(String(c.name || '').toUpperCase(), c);
+    }
     const tradableCoins = scanRes.coins.filter((c) => !isStablecoinPair(c) && c.quoteVolume >= 1000000);
     const lastCoins = tradableCoins.length > 0 ? tradableCoins : scanRes.coins;
     lastCoinsBySession.set(sid, lastCoins);
 
-    const missingTickers = state.openPositions
-      .map((p) => p.ticker)
-      .filter((t) => !coinMap.has(t));
-    if (missingTickers.length > 0) {
-      const extra = await fetchSpecificTickers(missingTickers);
-      for (const [k, v] of extra.entries()) coinMap.set(k, v);
-    }
-
-    const toClose = [];
-    for (const pos of state.openPositions) {
-      const live = coinMap.get(pos.ticker);
-      if (!live) continue;
-
-      pos.currentPrice = live.close;
-      pos.currentRecommendAll = live.recommendAll;
-      pos.priceHistory.push({ t: Date.now(), p: live.close });
-      if (pos.priceHistory.length > 60) {
-        pos.priceHistory = pos.priceHistory.slice(-60);
-      }
-
-      if (live.close > pos.highWaterMark) pos.highWaterMark = live.close;
-      if (live.close < pos.lowWaterMark) pos.lowWaterMark = live.close;
-
-      const movePct =
-        pos.side === 'LONG'
-          ? ((live.close - pos.entryPrice) / pos.entryPrice) * 100
-          : ((pos.entryPrice - live.close) / pos.entryPrice) * 100;
-      const mfePct =
-        pos.side === 'LONG'
-          ? ((pos.highWaterMark - pos.entryPrice) / pos.entryPrice) * 100
-          : ((pos.entryPrice - pos.lowWaterMark) / pos.entryPrice) * 100;
-      const maePct =
-        pos.side === 'LONG'
-          ? ((pos.lowWaterMark - pos.entryPrice) / pos.entryPrice) * 100
-          : ((pos.entryPrice - pos.highWaterMark) / pos.entryPrice) * 100;
-      pos.mfePct = Math.max(pos.mfePct || 0, round(mfePct, 2));
-      pos.maePct = Math.min(pos.maePct || 0, round(maePct, 2));
-
-      const armPct = pos.trailingArmPct ?? state.activeParams.trailingArmPct;
-      const offsetPct = pos.trailingOffsetPct ?? state.activeParams.trailingOffsetPct;
-      if (movePct >= armPct) {
-        const proposed =
-          pos.side === 'LONG'
-            ? live.close * (1 - offsetPct / 100)
-            : live.close * (1 + offsetPct / 100);
-        if (!pos.trailingArmed) {
-          pos.trailingArmed = true;
-          pos.trailingStop = proposed;
-          pos.stopLoss = pos.side === 'LONG' ? Math.max(pos.stopLoss, proposed) : Math.min(pos.stopLoss, proposed);
-          pushEvent(state, 'TRAIL_ARMED', pos.name, `Trailing Stop armed for ${pos.name} at ${pos.stopLoss.toPrecision(6)} (+${round(movePct, 2)}%).`);
-        } else {
-          const raised =
-            pos.side === 'LONG'
-              ? proposed > (pos.trailingStop || pos.stopLoss) * 1.0015
-              : proposed < (pos.trailingStop || pos.stopLoss) * 0.9985;
-          if (raised) {
-            pos.trailingStop = proposed;
-            pos.stopLoss = pos.side === 'LONG' ? Math.max(pos.stopLoss, proposed) : Math.min(pos.stopLoss, proposed);
-            pushEvent(state, 'TRAIL_RAISED', pos.name, `Trailing Stop for ${pos.name} raised to ${pos.stopLoss.toPrecision(6)}.`);
-          }
+    if (isLiveFeed) {
+      const missingTickers = state.openPositions
+        .filter((p) => !coinMap.has(p.ticker) && !coinByName.has(String(p.name || '').toUpperCase()))
+        .map((p) => p.ticker);
+      if (missingTickers.length > 0) {
+        const extra = await fetchSpecificTickers(missingTickers);
+        for (const [k, v] of extra.entries()) {
+          coinMap.set(k, v);
+          coinByName.set(String(v.name || '').toUpperCase(), v);
         }
       }
 
-      if (pos.side === 'LONG') {
-        if (live.close >= pos.takeProfit) toClose.push([pos.id, live.close, 'TAKE_PROFIT']);
-        else if (live.close <= pos.stopLoss)
-          toClose.push([pos.id, live.close, pos.trailingArmed ? 'TRAILING_STOP' : 'STOP_LOSS']);
-        else if (live.recommendAll - pos.entryRecommendAll <= -0.55 && movePct < -1.0)
-          toClose.push([pos.id, live.close, 'MOMENTUM_DECAY']);
-      } else {
-        if (live.close <= pos.takeProfit) toClose.push([pos.id, live.close, 'TAKE_PROFIT']);
-        else if (live.close >= pos.stopLoss)
-          toClose.push([pos.id, live.close, pos.trailingArmed ? 'TRAILING_STOP' : 'STOP_LOSS']);
-        else if (live.recommendAll - pos.entryRecommendAll >= 0.55 && movePct < -1.0)
-          toClose.push([pos.id, live.close, 'MOMENTUM_DECAY']);
-      }
-    }
+      const toClose = [];
+      for (const pos of state.openPositions) {
+        const live = coinMap.get(pos.ticker) || coinByName.get(String(pos.name || '').toUpperCase());
+        if (!live || !Number.isFinite(live.close) || live.close <= 0 || live.isOfflineSim) continue;
 
-    for (const [id, price, reason] of toClose) {
-      await closePosition(state, conn, id, price, reason);
+        const refPrice = pos.currentPrice > 0 ? pos.currentPrice : pos.entryPrice;
+        const jumpRatio = refPrice > 0 ? Math.abs(live.close - refPrice) / refPrice : 0;
+        if (jumpRatio > 0.35) {
+          pushEvent(
+            state,
+            'SCAN',
+            pos.name,
+            `Ignored anomalous ${round(jumpRatio * 100, 1)}% single-tick price jump on ${pos.name} (${refPrice.toPrecision(5)} -> ${live.close.toPrecision(5)}).`
+          );
+          continue;
+        }
+
+        pos.currentPrice = live.close;
+        pos.currentRecommendAll = live.recommendAll;
+        pos.priceHistory.push({ t: Date.now(), p: live.close });
+        if (pos.priceHistory.length > 60) {
+          pos.priceHistory = pos.priceHistory.slice(-60);
+        }
+
+        if (live.close > pos.highWaterMark) pos.highWaterMark = live.close;
+        if (live.close < pos.lowWaterMark) pos.lowWaterMark = live.close;
+
+        const movePct =
+          pos.side === 'LONG'
+            ? ((live.close - pos.entryPrice) / pos.entryPrice) * 100
+            : ((pos.entryPrice - live.close) / pos.entryPrice) * 100;
+        const mfePct =
+          pos.side === 'LONG'
+            ? ((pos.highWaterMark - pos.entryPrice) / pos.entryPrice) * 100
+            : ((pos.entryPrice - pos.lowWaterMark) / pos.entryPrice) * 100;
+        const maePct =
+          pos.side === 'LONG'
+            ? ((pos.lowWaterMark - pos.entryPrice) / pos.entryPrice) * 100
+            : ((pos.entryPrice - pos.highWaterMark) / pos.entryPrice) * 100;
+        pos.mfePct = Math.max(pos.mfePct || 0, round(mfePct, 2));
+        pos.maePct = Math.min(pos.maePct || 0, round(maePct, 2));
+
+        const armPct = pos.trailingArmPct ?? state.activeParams.trailingArmPct;
+        const offsetPct = pos.trailingOffsetPct ?? state.activeParams.trailingOffsetPct;
+        if (movePct >= armPct) {
+          const proposed =
+            pos.side === 'LONG'
+              ? live.close * (1 - offsetPct / 100)
+              : live.close * (1 + offsetPct / 100);
+          if (!pos.trailingArmed) {
+            pos.trailingArmed = true;
+            pos.trailingStop = proposed;
+            pos.stopLoss = pos.side === 'LONG' ? Math.max(pos.stopLoss, proposed) : Math.min(pos.stopLoss, proposed);
+            pushEvent(state, 'TRAIL_ARMED', pos.name, `Trailing Stop armed for ${pos.name} at ${pos.stopLoss.toPrecision(6)} (+${round(movePct, 2)}%).`);
+          } else {
+            const raised =
+              pos.side === 'LONG'
+                ? proposed > (pos.trailingStop || pos.stopLoss) * 1.0015
+                : proposed < (pos.trailingStop || pos.stopLoss) * 0.9985;
+            if (raised) {
+              pos.trailingStop = proposed;
+              pos.stopLoss = pos.side === 'LONG' ? Math.max(pos.stopLoss, proposed) : Math.min(pos.stopLoss, proposed);
+              pushEvent(state, 'TRAIL_RAISED', pos.name, `Trailing Stop for ${pos.name} raised to ${pos.stopLoss.toPrecision(6)}.`);
+            }
+          }
+        }
+
+        if (pos.side === 'LONG') {
+          if (live.close >= pos.takeProfit) toClose.push([pos.id, live.close, 'TAKE_PROFIT']);
+          else if (live.close <= pos.stopLoss)
+            toClose.push([pos.id, live.close, pos.trailingArmed ? 'TRAILING_STOP' : 'STOP_LOSS']);
+          else if (live.recommendAll - pos.entryRecommendAll <= -0.55 && movePct < -1.0)
+            toClose.push([pos.id, live.close, 'MOMENTUM_DECAY']);
+        } else {
+          if (live.close >= pos.entryPrice * 1.98) toClose.push([pos.id, live.close, 'LIQUIDATED']);
+          else if (live.close <= pos.takeProfit) toClose.push([pos.id, live.close, 'TAKE_PROFIT']);
+          else if (live.close >= pos.stopLoss)
+            toClose.push([pos.id, live.close, pos.trailingArmed ? 'TRAILING_STOP' : 'STOP_LOSS']);
+          else if (live.recommendAll - pos.entryRecommendAll >= 0.55 && movePct < -1.0)
+            toClose.push([pos.id, live.close, 'MOMENTUM_DECAY']);
+        }
+      }
+
+      for (const [id, price, reason] of toClose) {
+        await closePosition(state, id, price, reason);
+      }
+    } else if (state.eventLog[0]?.ticker !== 'FEED_GUARD') {
+      pushEvent(
+        state,
+        'SCAN',
+        'FEED_GUARD',
+        'All live market feeds unavailable — position updates, SL/TP exits, and auto-trading are paused to protect paper equity.'
+      );
     }
 
     const portfolioCtx = {
@@ -607,7 +562,7 @@ async function runTick(sid, state, conn, manual = false) {
     evals.sort((a, b) => (b.ev.approved ? 100 : 0) + b.ev.debate.edge - ((a.ev.approved ? 100 : 0) + a.ev.debate.edge));
     state.pipelineSnapshots = evals.slice(0, 12).map((x) => x.ev);
 
-    if (evals.length > 0 && (manual || state.tickCount % 2 === 1)) {
+    if (isLiveFeed && evals.length > 0 && (manual || state.tickCount % 2 === 1)) {
       const top = evals[0].ev;
       pushEvent(
         state,
@@ -617,14 +572,14 @@ async function runTick(sid, state, conn, manual = false) {
       );
     }
 
-    if (state.autoTrade) {
+    if (state.autoTrade && isLiveFeed) {
       let openedThisTick = 0;
       for (const item of evals) {
         if (openedThisTick >= 2) break;
         if (state.openPositions.length >= state.activeParams.maxOpenPositions) break;
         if (state.openPositions.some((p) => p.ticker === item.coin.ticker)) continue;
         if (item.ev.approved) {
-          const res = await openPositionFromEval(state, conn, item.coin, item.ev, 'AUTO');
+          const res = await openPositionFromEval(state, item.coin, item.ev, 'AUTO');
           if (res.ok) {
             openedThisTick += 1;
             portfolioCtx.openCount = state.openPositions.length;
@@ -775,60 +730,13 @@ async function runWalkForwardSimulation(sid, state, rounds = 18) {
   return { ok: true, count: simulated.length, generation: record, state: getPublicState(state) };
 }
 
-function syncBalanceFromBroker(state, accountSummary) {
-  if (!accountSummary || !Number.isFinite(Number(accountSummary.equity)) || Number(accountSummary.equity) <= 0) {
-    return getPublicState(state);
-  }
-  const targetEquity = round(Number(accountSummary.equity), 2);
-  const providerLabel =
-    accountSummary.provider === 'alpaca_paper' ? 'Alpaca Paper' : 'Binance Testnet';
-
-  if (state.openPositions.length === 0 && state.closedTrades.length === 0) {
-    state.initialBalance = targetEquity;
-    state.cash = targetEquity;
-    state.equity = targetEquity;
-    state.realizedPnl = 0;
-    state.unrealizedPnl = 0;
-    state.equityCurve = [{ t: Date.now(), equity: targetEquity, realized: 0 }];
-  } else {
-    const openLocked = state.openPositions.reduce(
-      (s, p) => s + p.notional + (p.unrealizedPnl || 0),
-      0
-    );
-    state.initialBalance = targetEquity;
-    state.cash = round(Math.max(0, targetEquity - openLocked), 2);
-    recomputeEquity(state);
-  }
-
-  pushEvent(
-    state,
-    'SCAN',
-    'BROKER',
-    `[BROKER SYNC] Synced Paper Equity with ${providerLabel}: $${targetEquity.toLocaleString('en-US')} ${accountSummary.currency || 'USDT'}.`
-  );
-  return getPublicState(state);
-}
-
-function upsertUser(conn, user) {
-  const clean = {
-    id: String(user.id).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64),
-    provider: user.provider === 'google' ? 'google' : 'local',
-    email: String(user.email || '').trim().toLowerCase(),
-    name: String(user.name || user.email || 'Trader').trim(),
-    picture: String(user.picture || ''),
-    signedInAt: Date.now(),
-  };
-  const idx = conn.users.findIndex((u) => u.id === clean.id);
-  if (idx >= 0) conn.users[idx] = clean;
-  else conn.users.unshift(clean);
-  conn.users = conn.users.slice(0, 10);
-  conn.activeUser = clean;
-  return clean;
-}
-
-async function verifyGoogleIdToken(conn, credential) {
+async function verifyGoogleIdToken(auth, env, credential) {
   if (!credential || typeof credential !== 'string') {
     return { ok: false, error: 'Missing Google ID token credential.' };
+  }
+  const expectedClientId = getEffectiveClientId(auth, env);
+  if (!expectedClientId) {
+    return { ok: false, error: 'Google OAuth Client ID is not configured.' };
   }
   try {
     const res = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(credential)}`);
@@ -836,16 +744,21 @@ async function verifyGoogleIdToken(conn, credential) {
     if (!res.ok || !info.sub || !info.email) {
       return { ok: false, error: info.error_description || 'Invalid Google ID token.' };
     }
-    if (conn.googleClientId && info.aud && info.aud !== conn.googleClientId) {
+    if (info.email_verified === 'false' || info.email_verified === false) {
+      return { ok: false, error: 'Google account email is not verified.' };
+    }
+    if (info.aud !== expectedClientId) {
       return { ok: false, error: 'Google token audience does not match configured Client ID.' };
     }
-    const user = upsertUser(conn, {
-      id: `google_${info.sub}`,
+    const user = {
+      id: 'google_' + String(info.sub).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 56),
       provider: 'google',
-      email: info.email,
-      name: info.name || info.email.split('@')[0],
-      picture: info.picture || '',
-    });
+      email: String(info.email).trim().toLowerCase(),
+      name: String(info.name || info.email.split('@')[0]).trim(),
+      picture: String(info.picture || ''),
+      signedInAt: Date.now(),
+    };
+    auth.activeUser = user;
     return { ok: true, user };
   } catch (err) {
     return { ok: false, error: `Google verification failed: ${err.message}` };
@@ -863,34 +776,33 @@ async function findCoin(sid, ticker) {
   return coin || null;
 }
 
-async function loadConnections(store, env, sid) {
-  const key = `sess:${sid}:conn`;
+async function loadAuth(store, sid) {
+  const key = `sess:${sid}:auth`;
   const existing = await store.get(key);
   if (existing) {
-    return normalizeConnections(existing, env);
+    return normalizeAuth(existing);
   }
-  const fresh = defaultConnections(env);
-  await store.put(key, fresh);
-  await store.put(`wh:${fresh.webhook.token}`, { sid });
-  return fresh;
+  return defaultAuth();
 }
 
-function stateKey(sid, conn) {
-  const scope = conn?.activeUser?.id || 'default';
-  return `sess:${sid}:state:${scope}`;
+function stateKey(sid, auth) {
+  if (auth?.activeUser?.provider === 'google' && auth?.activeUser?.id) {
+    return `user:${auth.activeUser.id}:state`;
+  }
+  return `sess:${sid}:state:default`;
 }
 
-async function loadState(store, sid, conn) {
-  const raw = await store.get(stateKey(sid, conn));
+async function loadState(store, sid, auth) {
+  const raw = await store.get(stateKey(sid, auth));
   return normalizeState(raw);
 }
 
-async function saveState(store, sid, conn, state) {
-  await store.put(stateKey(sid, conn), state);
+async function saveState(store, sid, auth, state) {
+  await store.put(stateKey(sid, auth), state);
 }
 
-async function saveConnections(store, sid, conn) {
-  await store.put(`sess:${sid}:conn`, conn);
+async function saveAuth(store, sid, auth) {
+  await store.put(`sess:${sid}:auth`, auth);
 }
 
 export async function onRequest(context) {
@@ -915,96 +827,10 @@ export async function onRequest(context) {
       );
     }
 
-    // Special webhook lookup route before loading caller's session
-    if (pathname === '/api/webhook/tradingview' && request.method === 'POST') {
-      const body = await readJsonBody(request);
-      const token = (url.searchParams.get('token') || body.token || '').trim();
-      if (!token) {
-        return jsonResponse(401, { ok: false, error: 'Invalid TradingView webhook token.' }, resOpts);
-      }
-
-      const whMap = await store.get(`wh:${token}`);
-      const targetSid = whMap?.sid || sid;
-      const conn = await loadConnections(store, env, targetSid);
-      if (!conn.webhook?.token || token !== conn.webhook.token) {
-        return jsonResponse(401, { ok: false, error: 'Invalid TradingView webhook token.' }, resOpts);
-      }
-
-      conn.webhook.receivedCount = (conn.webhook.receivedCount || 0) + 1;
-      conn.webhook.lastReceivedAt = Date.now();
-      await saveConnections(store, targetSid, conn);
-
-      const state = await loadState(store, targetSid, conn);
-      const rawAction = String(body.action || body.side || 'BUY').toUpperCase();
-      const rawTicker = String(body.ticker || body.symbol || 'BINANCE:BTCUSDT').toUpperCase();
-      const ticker = rawTicker.includes(':') ? rawTicker : `BINANCE:${rawTicker}`;
-      const allocationUsd = Number(body.allocation || body.notional || 4000);
-
-      let result;
-      if (rawAction === 'CLOSE' || rawAction === 'EXIT' || rawAction === 'FLAT') {
-        const symPart = ticker.split(':')[1] || ticker;
-        const openPos = state.openPositions.find(
-          (p) => p.ticker.toUpperCase() === ticker || p.name.toUpperCase() === symPart
-        );
-        if (!openPos) {
-          pushEvent(state, 'SCAN', symPart, `[TV WEBHOOK] CLOSE ignored — no open position for ${symPart}.`);
-          result = { ok: true, action: 'CLOSE', message: `No open position found for ${symPart}.` };
-        } else {
-          const closeRes = await closePosition(state, conn, openPos.id, null, 'TV_WEBHOOK');
-          result = { ...closeRes, action: 'CLOSE' };
-        }
-      } else {
-        const side = rawAction === 'SELL' || rawAction === 'SHORT' ? 'SHORT' : 'LONG';
-        const coin = await findCoin(targetSid, ticker);
-        if (!coin) {
-          await saveState(store, targetSid, conn, state);
-          return jsonResponse(
-            400,
-            {
-              ok: false,
-              error: `TradingView webhook symbol not found: ${ticker}`,
-              connections: getPublicConnections(conn),
-              state: getPublicState(state),
-            },
-            resOpts
-          );
-        }
-        const ev = evaluateCoin(
-          coin,
-          state.activeParams,
-          state.strategyWeights,
-          {
-            equity: state.equity,
-            cash: state.cash,
-            openCount: state.openPositions.length,
-            openTickers: state.openPositions.map((p) => p.ticker),
-          },
-          state.activeStrategy
-        );
-        ev.trader.side = side;
-        ev.trader.allocationUsd = Math.max(250, Math.min(25000, allocationUsd));
-        ev.trader.stopLoss = side === 'LONG' ? coin.close * (1 - ev.trader.slPct / 100) : coin.close * (1 + ev.trader.slPct / 100);
-        ev.trader.takeProfit = side === 'LONG' ? coin.close * (1 + ev.trader.tpPct / 100) : coin.close * (1 - ev.trader.tpPct / 100);
-        ev.verdictReason = body.comment ? `TradingView Alert: ${body.comment}` : `TradingView Webhook ${side} ${coin.name}.`;
-        result = await openPositionFromEval(state, conn, coin, ev, 'WEBHOOK');
-      }
-
-      await saveState(store, targetSid, conn, state);
-      return jsonResponse(
-        result.ok ? 200 : 400,
-        {
-          ...result,
-          connections: getPublicConnections(conn),
-          state: getPublicState(state),
-        },
-        resOpts
-      );
-    }
-
-    const conn = await loadConnections(store, env, sid);
+    const auth = await loadAuth(store, sid);
 
     if (pathname === '/api/screener' && request.method === 'GET') {
-      const state = await loadState(store, sid, conn);
+      const state = await loadState(store, sid, auth);
       const scanRes = await scanTradingView({
         search: url.searchParams.get('search') || '',
         exchange: url.searchParams.get('exchange') || 'ALL',
@@ -1039,39 +865,45 @@ export async function onRequest(context) {
     }
 
     if (pathname === '/api/state' && request.method === 'GET') {
-      const state = await loadState(store, sid, conn);
+      const state = await loadState(store, sid, auth);
       const interval = state.tickIntervalMs || 8000;
       const shouldAutoTick =
         (state.autoTrade || state.openPositions.length > 0) &&
         (!state.lastTickAt || Date.now() - state.lastTickAt >= interval);
 
       if (shouldAutoTick) {
-        const ticked = await runTick(sid, state, conn, false);
+        const ticked = await runTick(sid, state, auth, false);
         if (ticked) {
-          await saveState(store, sid, conn, state);
+          await saveState(store, sid, auth, state);
         }
       }
       return jsonResponse(200, getPublicState(state), resOpts);
     }
 
     if (pathname === '/api/tick' && request.method === 'POST') {
-      const state = await loadState(store, sid, conn);
-      const ticked = await runTick(sid, state, conn, true);
+      const state = await loadState(store, sid, auth);
+      const ticked = await runTick(sid, state, auth, true);
       if (ticked) {
-        await saveState(store, sid, conn, state);
+        await saveState(store, sid, auth, state);
       }
       return jsonResponse(200, { ok: true, state: getPublicState(state) }, resOpts);
     }
 
     if (pathname === '/api/paper/order' && request.method === 'POST') {
       const body = await readJsonBody(request);
-      const state = await loadState(store, sid, conn);
+      const state = await loadState(store, sid, auth);
       const ticker = String(body.ticker || '');
       const coin = await findCoin(sid, ticker);
-      if (!coin) {
+      if (!coin || coin.isOfflineSim) {
         return jsonResponse(
           400,
-          { ok: false, error: `Coin ${ticker} not found.`, state: getPublicState(state) },
+          {
+            ok: false,
+            error: coin?.isOfflineSim
+              ? 'Live market feed is unavailable; orders are paused until live prices resume.'
+              : `Coin ${ticker} not found.`,
+            state: getPublicState(state),
+          },
           resOpts
         );
       }
@@ -1093,30 +925,30 @@ export async function onRequest(context) {
       ev.trader.stopLoss = chosenSide === 'LONG' ? coin.close * (1 - ev.trader.slPct / 100) : coin.close * (1 + ev.trader.slPct / 100);
       ev.trader.takeProfit = chosenSide === 'LONG' ? coin.close * (1 + ev.trader.tpPct / 100) : coin.close * (1 - ev.trader.tpPct / 100);
       ev.verdictReason = `Manual ${chosenSide} order on ${coin.name}.`;
-      const result = await openPositionFromEval(state, conn, coin, ev, 'MANUAL');
-      await saveState(store, sid, conn, state);
+      const result = await openPositionFromEval(state, coin, ev, 'MANUAL');
+      await saveState(store, sid, auth, state);
       return jsonResponse(result.ok ? 200 : 400, { ...result, state: getPublicState(state) }, resOpts);
     }
 
     if (pathname === '/api/paper/close' && request.method === 'POST') {
       const body = await readJsonBody(request);
-      const state = await loadState(store, sid, conn);
-      const result = await closePosition(state, conn, body.positionId, null, 'MANUAL_CLOSE');
-      await saveState(store, sid, conn, state);
+      const state = await loadState(store, sid, auth);
+      const result = await closePosition(state, body.positionId, null, 'MANUAL_CLOSE');
+      await saveState(store, sid, auth, state);
       return jsonResponse(result.ok ? 200 : 400, { ...result, state: getPublicState(state) }, resOpts);
     }
 
     if (pathname === '/api/paper/tighten' && request.method === 'POST') {
       const body = await readJsonBody(request);
-      const state = await loadState(store, sid, conn);
+      const state = await loadState(store, sid, auth);
       const result = tightenTrailingStop(state, body.positionId);
-      await saveState(store, sid, conn, state);
+      await saveState(store, sid, auth, state);
       return jsonResponse(result.ok ? 200 : 400, { ...result, state: getPublicState(state) }, resOpts);
     }
 
     if (pathname === '/api/paper/config' && request.method === 'POST') {
       const body = await readJsonBody(request);
-      const state = await loadState(store, sid, conn);
+      const state = await loadState(store, sid, auth);
       if (typeof body.autoTrade === 'boolean') state.autoTrade = body.autoTrade;
       if (typeof body.autoLearn === 'boolean') state.autoLearn = body.autoLearn;
       if (typeof body.activeStrategy === 'string' && STRATEGY_META[body.activeStrategy]) {
@@ -1128,18 +960,18 @@ export async function onRequest(context) {
       if (typeof body.tickIntervalMs === 'number') {
         state.tickIntervalMs = Math.max(4000, Math.min(60000, body.tickIntervalMs));
       }
-      await saveState(store, sid, conn, state);
+      await saveState(store, sid, auth, state);
       return jsonResponse(200, { ok: true, state: getPublicState(state) }, resOpts);
     }
 
     if (pathname === '/api/paper/reset' && request.method === 'POST') {
       const state = createInitialState();
-      await saveState(store, sid, conn, state);
+      await saveState(store, sid, auth, state);
       return jsonResponse(200, { ok: true, state: getPublicState(state) }, resOpts);
     }
 
     if (pathname === '/api/learn/apply' && request.method === 'POST') {
-      const state = await loadState(store, sid, conn);
+      const state = await loadState(store, sid, auth);
       const { record } = learnAndApply(state, 'manual');
       pushEvent(
         state,
@@ -1147,204 +979,69 @@ export async function onRequest(context) {
         `GEN-${record.generation}`,
         `Applied Gen #${record.generation} analysis (${record.bestStrategyName}). ${record.changes[0] || ''}`
       );
-      await saveState(store, sid, conn, state);
+      await saveState(store, sid, auth, state);
       return jsonResponse(200, { ok: true, record, state: getPublicState(state) }, resOpts);
     }
 
     if (pathname === '/api/learn/simulate' && request.method === 'POST') {
       const body = await readJsonBody(request);
       const rounds = Math.max(6, Math.min(36, Number(body.rounds || 18)));
-      const state = await loadState(store, sid, conn);
+      const state = await loadState(store, sid, auth);
       const result = await runWalkForwardSimulation(sid, state, rounds);
       if (result.ok) {
-        await saveState(store, sid, conn, state);
+        await saveState(store, sid, auth, state);
       }
       return jsonResponse(result.ok ? 200 : 400, result, resOpts);
     }
 
-    // === Account & Google Sign-In ===
-    if (pathname === '/api/connections' && request.method === 'GET') {
-      if (conn.webhook?.token) {
-        const mapped = await store.get(`wh:${conn.webhook.token}`);
-        if (!mapped) {
-          await store.put(`wh:${conn.webhook.token}`, { sid });
-        }
-      }
-      return jsonResponse(200, getPublicConnections(conn), resOpts);
+    // === Google Sign-In ===
+    if (pathname === '/api/auth/me' && request.method === 'GET') {
+      return jsonResponse(200, getPublicAuth(auth, env), resOpts);
     }
 
     if (pathname === '/api/auth/google-config' && request.method === 'POST') {
+      if ((env?.GOOGLE_CLIENT_ID || '').trim()) {
+        return jsonResponse(
+          400,
+          { ok: false, error: 'Google Client ID is configured via server environment variable.' },
+          resOpts
+        );
+      }
       const body = await readJsonBody(request);
-      conn.googleClientId = String(body.googleClientId || '').trim();
-      await saveConnections(store, sid, conn);
-      return jsonResponse(200, { ok: true, connections: getPublicConnections(conn) }, resOpts);
+      auth.googleClientId = String(body.googleClientId || '').trim();
+      await saveAuth(store, sid, auth);
+      return jsonResponse(200, { ok: true, auth: getPublicAuth(auth, env) }, resOpts);
     }
 
     if (pathname === '/api/auth/google' && request.method === 'POST') {
       const body = await readJsonBody(request);
-      const result = await verifyGoogleIdToken(conn, body.credential);
-      if (!result.ok) return jsonResponse(401, result, resOpts);
-      await saveConnections(store, sid, conn);
-      const state = await loadState(store, sid, conn);
-      pushEvent(state, 'SCAN', 'ACCOUNT', `Switched to isolated portfolio for ${result.user.name}.`);
-      await saveState(store, sid, conn, state);
-      return jsonResponse(
-        200,
-        { ok: true, user: result.user, connections: getPublicConnections(conn), state: getPublicState(state) },
-        resOpts
-      );
-    }
-
-    if (pathname === '/api/auth/local' && request.method === 'POST') {
-      const body = await readJsonBody(request);
-      const cleanEmail = String(body.email || '').trim().toLowerCase();
-      const cleanName = String(body.name || '').trim() || (cleanEmail ? cleanEmail.split('@')[0] : 'Local Trader');
-      if (!cleanEmail || !cleanEmail.includes('@')) {
-        return jsonResponse(400, { ok: false, error: 'Please enter a valid email address.' }, resOpts);
+      const result = await verifyGoogleIdToken(auth, env, body.credential);
+      if (!result.ok) {
+        const status = result.error?.includes('not configured') ? 400 : 401;
+        return jsonResponse(status, result, resOpts);
       }
-      const id = `local_${await sha256Hex(cleanEmail, 16)}`;
-      const user = upsertUser(conn, { id, provider: 'local', email: cleanEmail, name: cleanName, picture: '' });
-      await saveConnections(store, sid, conn);
-      const state = await loadState(store, sid, conn);
-      pushEvent(state, 'SCAN', 'ACCOUNT', `Switched to isolated portfolio for ${user.name}.`);
-      await saveState(store, sid, conn, state);
+      await saveAuth(store, sid, auth);
+      const state = await loadState(store, sid, auth);
+      pushEvent(state, 'SCAN', 'ACCOUNT', `Switched to isolated portfolio for ${result.user.name}.`);
+      await saveState(store, sid, auth, state);
       return jsonResponse(
         200,
-        { ok: true, user, connections: getPublicConnections(conn), state: getPublicState(state) },
+        { ok: true, user: result.user, auth: getPublicAuth(auth, env), state: getPublicState(state) },
         resOpts
       );
     }
 
     if (pathname === '/api/auth/logout' && request.method === 'POST') {
-      conn.activeUser = null;
-      await saveConnections(store, sid, conn);
-      const state = await loadState(store, sid, conn);
-      pushEvent(state, 'SCAN', 'ACCOUNT', 'Switched back to default local workspace portfolio.');
-      await saveState(store, sid, conn, state);
+      auth.activeUser = null;
+      await saveAuth(store, sid, auth);
+      const state = await loadState(store, sid, auth);
+      pushEvent(state, 'SCAN', 'ACCOUNT', 'Switched back to guest workspace portfolio.');
+      await saveState(store, sid, auth, state);
       return jsonResponse(
         200,
-        { ok: true, connections: getPublicConnections(conn), state: getPublicState(state) },
+        { ok: true, auth: getPublicAuth(auth, env), state: getPublicState(state) },
         resOpts
       );
-    }
-
-    // === Official Broker Paper Sync ===
-    if (pathname === '/api/broker/config' && request.method === 'POST') {
-      const body = await readJsonBody(request);
-      const b = conn.broker;
-      if (body.provider && ['none', 'alpaca_paper', 'binance_testnet'].includes(body.provider)) {
-        if (body.provider !== b.provider) {
-          b.connected = false;
-          b.accountSummary = null;
-          b.lastError = null;
-        }
-        b.provider = body.provider;
-      }
-      if (typeof body.apiKey === 'string' && body.apiKey.trim() !== '') b.apiKey = body.apiKey.trim();
-      if (typeof body.apiSecret === 'string' && body.apiSecret.trim() !== '') b.apiSecret = body.apiSecret.trim();
-      if (typeof body.mirrorOrders === 'boolean') b.mirrorOrders = body.mirrorOrders;
-      if (body.clearKeys) {
-        b.apiKey = '';
-        b.apiSecret = '';
-        b.connected = false;
-        b.mirrorOrders = false;
-        b.accountSummary = null;
-        b.lastError = null;
-      }
-      if (b.provider === 'none') {
-        b.connected = false;
-        b.mirrorOrders = false;
-        b.accountSummary = null;
-      }
-
-      const state = await loadState(store, sid, conn);
-      let testResult = null;
-      if (body.testAfterSave && b.provider !== 'none') {
-        testResult = await testBrokerConnection(b);
-        b.connected = Boolean(testResult.ok);
-        b.lastCheckedAt = Date.now();
-        b.accountSummary = testResult.ok ? testResult.accountSummary : null;
-        b.lastError = testResult.ok ? null : testResult.error;
-        if (testResult.ok && testResult.accountSummary?.equity > 0) {
-          const shouldSync =
-            body.syncBalance === true ||
-            (state.openPositions.length === 0 && state.closedTrades.length === 0);
-          if (shouldSync) {
-            syncBalanceFromBroker(state, testResult.accountSummary);
-            await saveState(store, sid, conn, state);
-          }
-        }
-      }
-      await saveConnections(store, sid, conn);
-      return jsonResponse(
-        200,
-        {
-          ok: testResult ? testResult.ok : true,
-          error: testResult && !testResult.ok ? testResult.error : null,
-          connections: getPublicConnections(conn),
-          state: getPublicState(state),
-        },
-        resOpts
-      );
-    }
-
-    if (pathname === '/api/broker/test' && request.method === 'POST') {
-      const testResult = await testBrokerConnection(conn.broker);
-      conn.broker.connected = Boolean(testResult.ok);
-      conn.broker.lastCheckedAt = Date.now();
-      conn.broker.accountSummary = testResult.ok ? testResult.accountSummary : null;
-      conn.broker.lastError = testResult.ok ? null : testResult.error;
-      await saveConnections(store, sid, conn);
-
-      const state = await loadState(store, sid, conn);
-      if (
-        testResult.ok &&
-        testResult.accountSummary?.equity > 0 &&
-        state.openPositions.length === 0 &&
-        state.closedTrades.length === 0
-      ) {
-        syncBalanceFromBroker(state, testResult.accountSummary);
-        await saveState(store, sid, conn, state);
-      }
-      return jsonResponse(
-        testResult.ok ? 200 : 400,
-        { ...testResult, connections: getPublicConnections(conn), state: getPublicState(state) },
-        resOpts
-      );
-    }
-
-    if (pathname === '/api/broker/sync-balance' && request.method === 'POST') {
-      const testResult = await testBrokerConnection(conn.broker);
-      conn.broker.connected = Boolean(testResult.ok);
-      conn.broker.lastCheckedAt = Date.now();
-      conn.broker.accountSummary = testResult.ok ? testResult.accountSummary : null;
-      conn.broker.lastError = testResult.ok ? null : testResult.error;
-      await saveConnections(store, sid, conn);
-
-      if (!testResult.ok) {
-        return jsonResponse(
-          400,
-          { ok: false, error: testResult.error, connections: getPublicConnections(conn) },
-          resOpts
-        );
-      }
-      const state = await loadState(store, sid, conn);
-      const publicState = syncBalanceFromBroker(state, testResult.accountSummary);
-      await saveState(store, sid, conn, state);
-      return jsonResponse(
-        200,
-        { ok: true, accountSummary: testResult.accountSummary, connections: getPublicConnections(conn), state: publicState },
-        resOpts
-      );
-    }
-
-    if (pathname === '/api/webhook/regenerate' && request.method === 'POST') {
-      const oldToken = conn.webhook?.token;
-      if (oldToken) await store.delete(`wh:${oldToken}`);
-      conn.webhook.token = genWebhookToken();
-      await store.put(`wh:${conn.webhook.token}`, { sid });
-      await saveConnections(store, sid, conn);
-      return jsonResponse(200, { ok: true, connections: getPublicConnections(conn) }, resOpts);
     }
 
     return jsonResponse(404, { ok: false, error: `Route not found: ${pathname}` }, resOpts);

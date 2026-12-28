@@ -10,8 +10,7 @@ import {
   isStablecoinPair,
 } from './tradingAgents.mjs';
 import { analyzePerformance, learnAndApply } from './learningEngine.mjs';
-import { connectionsStore } from '../services/connections.mjs';
-import { mirrorBrokerOrder } from '../services/brokerSync.mjs';
+import { authStore } from '../services/auth.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.resolve(__dirname, '../data');
@@ -68,7 +67,7 @@ function createInitialState() {
 
 class PaperTrader {
   constructor() {
-    this.activeUserId = connectionsStore.data.activeUser?.id || null;
+    this.activeUserId = authStore.data.activeUser?.id || null;
     this.stateFile = this.getStateFile(this.activeUserId);
     this.state = this.loadState();
     this.timer = null;
@@ -92,8 +91,8 @@ class PaperTrader {
       'SCAN',
       'ACCOUNT',
       userId
-        ? `Switched to isolated portfolio for ${connectionsStore.data.activeUser?.name || userId}.`
-        : 'Switched back to default local workspace portfolio.'
+        ? `Switched to isolated portfolio for ${authStore.data.activeUser?.name || userId}.`
+        : 'Switched back to guest workspace portfolio.'
     );
     this.saveState();
     return this.getPublicState();
@@ -125,29 +124,6 @@ class PaperTrader {
     }
   }
 
-  syncToBrokerAsync(ticker, side, notionalUsd) {
-    const broker = connectionsStore.getRawBroker();
-    if (!broker?.connected || !broker?.mirrorOrders || broker.provider === 'none') return;
-    mirrorBrokerOrder(broker, { ticker, side, notionalUsd })
-      .then((res) => {
-        if (!res || res.skipped) return;
-        if (res.ok) {
-          this.pushEvent(
-            side === 'BUY' || side === 'LONG' ? 'OPEN_LONG' : 'OPEN_SHORT',
-            res.symbol || ticker,
-            `[BROKER SYNC] ${broker.provider === 'alpaca_paper' ? 'Alpaca Paper' : 'Binance Testnet'} ${res.side.toUpperCase()} ${res.symbol} $${res.notional} (${res.status || 'SUBMITTED'})`
-          );
-        } else {
-          this.pushEvent('SCAN', ticker, `[BROKER SYNC FAILED] ${res.error}`);
-        }
-        this.saveState();
-      })
-      .catch((err) => {
-        this.pushEvent('SCAN', ticker, `[BROKER SYNC ERROR] ${err.message}`);
-        this.saveState();
-      });
-  }
-
   pushEvent(type, ticker, message, meta = {}) {
     this.state.eventLog.unshift({
       id: uid('evt'),
@@ -166,24 +142,18 @@ class PaperTrader {
     let positionsValue = 0;
     let unrealized = 0;
     for (const pos of this.state.openPositions) {
-      if (pos.side === 'LONG') {
-        const gross = pos.qty * pos.currentPrice;
-        const pnl = (pos.currentPrice - pos.entryPrice) * pos.qty;
-        pos.unrealizedPnl = round(pnl, 2);
-        pos.unrealizedPnlPct = round(((pos.currentPrice - pos.entryPrice) / pos.entryPrice) * 100, 2);
-        positionsValue += pos.notional + pnl;
-        unrealized += pnl;
-        void gross;
-      } else {
-        const pnl = (pos.entryPrice - pos.currentPrice) * pos.qty;
-        pos.unrealizedPnl = round(pnl, 2);
-        pos.unrealizedPnlPct = round(((pos.entryPrice - pos.currentPrice) / pos.entryPrice) * 100, 2);
-        positionsValue += pos.notional + pnl;
-        unrealized += pnl;
-      }
+      const rawPnl =
+        pos.side === 'LONG'
+          ? (pos.currentPrice - pos.entryPrice) * pos.qty
+          : (pos.entryPrice - pos.currentPrice) * pos.qty;
+      const clampedPnl = Math.max(-pos.notional, rawPnl);
+      pos.unrealizedPnl = round(clampedPnl, 2);
+      pos.unrealizedPnlPct = pos.notional > 0 ? round((clampedPnl / pos.notional) * 100, 2) : 0;
+      positionsValue += Math.max(0, pos.notional + clampedPnl);
+      unrealized += clampedPnl;
     }
     this.state.unrealizedPnl = round(unrealized, 2);
-    this.state.equity = round(this.state.cash + positionsValue, 2);
+    this.state.equity = round(Math.max(0, this.state.cash + positionsValue), 2);
     this.state.equityCurve.push({
       t: Date.now(),
       equity: this.state.equity,
@@ -251,10 +221,9 @@ class PaperTrader {
     this.pushEvent(
       side === 'LONG' ? 'OPEN_LONG' : 'OPEN_SHORT',
       coin.name,
-      `${sourceLabel === 'MANUAL' ? '[Manual] ' : sourceLabel === 'WEBHOOK' ? '[TV Webhook] ' : ''}${side} ${coin.name} @ ${fillPrice.toPrecision(6)} ($${round(notional, 0).toLocaleString('en-US')}) via ${STRATEGY_META[ev.leadStrategy]?.name || ev.leadStrategy}`,
+      `${sourceLabel === 'MANUAL' ? '[Manual] ' : ''}${side} ${coin.name} @ ${fillPrice.toPrecision(6)} ($${round(notional, 0).toLocaleString('en-US')}) via ${STRATEGY_META[ev.leadStrategy]?.name || ev.leadStrategy}`,
       { conviction: ev.conviction, rr: trader.rrRatio }
     );
-    this.syncToBrokerAsync(coin.ticker, side, notional);
     this.saveState();
     return { ok: true, position: pos };
   }
@@ -272,11 +241,15 @@ class PaperTrader {
       pos.side === 'LONG'
         ? (fillExit - pos.entryPrice) * pos.qty
         : (pos.entryPrice - fillExit) * pos.qty;
-    const netPnl = round(grossPnl - exitFee - (pos.entryFee || 0), 2);
-    const pnlPct = round((netPnl / pos.notional) * 100, 2);
+    const rawProceeds = pos.notional + grossPnl - exitFee;
+    const liquidated = rawProceeds < 0;
+    const proceeds = Math.max(0, rawProceeds);
+    const effectiveReason = liquidated ? 'LIQUIDATED' : exitReason;
+    const netPnl = round(proceeds - pos.notional - (pos.entryFee || 0), 2);
+    const pnlPct = pos.notional > 0 ? round((netPnl / pos.notional) * 100, 2) : 0;
 
     this.state.openPositions.splice(idx, 1);
-    this.state.cash = round(this.state.cash + pos.notional + grossPnl - exitFee, 2);
+    this.state.cash = round(Math.max(0, this.state.cash + proceeds), 2);
     this.state.realizedPnl = round(this.state.realizedPnl + netPnl, 2);
 
     const closed = {
@@ -299,7 +272,7 @@ class PaperTrader {
       entryAdx: pos.entryAdx,
       entryRecommendAll: pos.entryRecommendAll,
       entryConviction: pos.entryConviction,
-      exitReason,
+      exitReason: effectiveReason,
       openedAt: pos.openedAt,
       closedAt: Date.now(),
     };
@@ -311,20 +284,17 @@ class PaperTrader {
 
     this.recomputeEquity();
     const eventType =
-      exitReason === 'TAKE_PROFIT'
+      effectiveReason === 'TAKE_PROFIT'
         ? 'TP_HIT'
-        : exitReason === 'TRAILING_STOP'
-        ? 'SL_HIT'
-        : exitReason === 'STOP_LOSS'
+        : effectiveReason === 'TRAILING_STOP' || effectiveReason === 'STOP_LOSS' || effectiveReason === 'LIQUIDATED'
         ? 'SL_HIT'
         : 'AGENT_EXIT';
     const sign = netPnl >= 0 ? '+' : '';
     this.pushEvent(
       eventType,
       pos.name,
-      `Close ${pos.side} ${pos.name} (${exitReason}) → ${sign}$${netPnl} (${sign}${pnlPct}%)`
+      `Close ${pos.side} ${pos.name} (${effectiveReason}) → ${sign}$${netPnl} (${sign}${pnlPct}%)`
     );
-    this.syncToBrokerAsync(pos.ticker, pos.side === 'LONG' ? 'SELL' : 'BUY', pos.notional);
 
     if (this.state.autoLearn && this.state.closedTrades.length % 5 === 0) {
       const { record } = learnAndApply(this.state, 'auto');
@@ -379,95 +349,123 @@ class PaperTrader {
       }
       this.state.lastWarning = scanRes.warning || null;
 
+      const isLiveFeed = scanRes.source !== 'offline_sim';
       const coinMap = new Map();
-      for (const c of scanRes.coins) coinMap.set(c.ticker, c);
+      const coinByName = new Map();
+      for (const c of scanRes.coins) {
+        coinMap.set(c.ticker, c);
+        coinByName.set(String(c.name || '').toUpperCase(), c);
+      }
       const tradableCoins = scanRes.coins.filter((c) => !isStablecoinPair(c) && c.quoteVolume >= 1000000);
       this.lastCoins = tradableCoins.length > 0 ? tradableCoins : scanRes.coins;
 
-      // Refresh any open position tickers not in top 50
-      const missingTickers = this.state.openPositions
-        .map((p) => p.ticker)
-        .filter((t) => !coinMap.has(t));
-      if (missingTickers.length > 0) {
-        const extra = await fetchSpecificTickers(missingTickers);
-        for (const [k, v] of extra.entries()) coinMap.set(k, v);
-      }
-
-      // 1. Update open positions & check exits
-      const toClose = [];
-      for (const pos of this.state.openPositions) {
-        const live = coinMap.get(pos.ticker);
-        if (!live) continue;
-
-        pos.currentPrice = live.close;
-        pos.currentRecommendAll = live.recommendAll;
-        pos.priceHistory.push({ t: Date.now(), p: live.close });
-        if (pos.priceHistory.length > 60) {
-          pos.priceHistory = pos.priceHistory.slice(-60);
-        }
-
-        if (live.close > pos.highWaterMark) pos.highWaterMark = live.close;
-        if (live.close < pos.lowWaterMark) pos.lowWaterMark = live.close;
-
-        const movePct =
-          pos.side === 'LONG'
-            ? ((live.close - pos.entryPrice) / pos.entryPrice) * 100
-            : ((pos.entryPrice - live.close) / pos.entryPrice) * 100;
-        const mfePct =
-          pos.side === 'LONG'
-            ? ((pos.highWaterMark - pos.entryPrice) / pos.entryPrice) * 100
-            : ((pos.entryPrice - pos.lowWaterMark) / pos.entryPrice) * 100;
-        const maePct =
-          pos.side === 'LONG'
-            ? ((pos.lowWaterMark - pos.entryPrice) / pos.entryPrice) * 100
-            : ((pos.entryPrice - pos.highWaterMark) / pos.entryPrice) * 100;
-        pos.mfePct = Math.max(pos.mfePct || 0, round(mfePct, 2));
-        pos.maePct = Math.min(pos.maePct || 0, round(maePct, 2));
-
-        // Dynamic Trailing Stop Logic
-        const armPct = pos.trailingArmPct ?? this.state.activeParams.trailingArmPct;
-        const offsetPct = pos.trailingOffsetPct ?? this.state.activeParams.trailingOffsetPct;
-        if (movePct >= armPct) {
-          const proposed =
-            pos.side === 'LONG'
-              ? live.close * (1 - offsetPct / 100)
-              : live.close * (1 + offsetPct / 100);
-          if (!pos.trailingArmed) {
-            pos.trailingArmed = true;
-            pos.trailingStop = proposed;
-            pos.stopLoss = pos.side === 'LONG' ? Math.max(pos.stopLoss, proposed) : Math.min(pos.stopLoss, proposed);
-            this.pushEvent('TRAIL_ARMED', pos.name, `Trailing Stop armed for ${pos.name} at ${pos.stopLoss.toPrecision(6)} (+${round(movePct, 2)}%).`);
-          } else {
-            const raised =
-              pos.side === 'LONG'
-                ? proposed > (pos.trailingStop || pos.stopLoss) * 1.0015
-                : proposed < (pos.trailingStop || pos.stopLoss) * 0.9985;
-            if (raised) {
-              pos.trailingStop = proposed;
-              pos.stopLoss = pos.side === 'LONG' ? Math.max(pos.stopLoss, proposed) : Math.min(pos.stopLoss, proposed);
-              this.pushEvent('TRAIL_RAISED', pos.name, `Trailing Stop for ${pos.name} raised to ${pos.stopLoss.toPrecision(6)}.`);
-            }
+      if (isLiveFeed) {
+        // Refresh any open position tickers not in top 60
+        const missingTickers = this.state.openPositions
+          .filter((p) => !coinMap.has(p.ticker) && !coinByName.has(String(p.name || '').toUpperCase()))
+          .map((p) => p.ticker);
+        if (missingTickers.length > 0) {
+          const extra = await fetchSpecificTickers(missingTickers);
+          for (const [k, v] of extra.entries()) {
+            coinMap.set(k, v);
+            coinByName.set(String(v.name || '').toUpperCase(), v);
           }
         }
 
-        // Exit conditions
-        if (pos.side === 'LONG') {
-          if (live.close >= pos.takeProfit) toClose.push([pos.id, live.close, 'TAKE_PROFIT']);
-          else if (live.close <= pos.stopLoss)
-            toClose.push([pos.id, live.close, pos.trailingArmed ? 'TRAILING_STOP' : 'STOP_LOSS']);
-          else if (live.recommendAll - pos.entryRecommendAll <= -0.55 && movePct < -1.0)
-            toClose.push([pos.id, live.close, 'MOMENTUM_DECAY']);
-        } else {
-          if (live.close <= pos.takeProfit) toClose.push([pos.id, live.close, 'TAKE_PROFIT']);
-          else if (live.close >= pos.stopLoss)
-            toClose.push([pos.id, live.close, pos.trailingArmed ? 'TRAILING_STOP' : 'STOP_LOSS']);
-          else if (live.recommendAll - pos.entryRecommendAll >= 0.55 && movePct < -1.0)
-            toClose.push([pos.id, live.close, 'MOMENTUM_DECAY']);
-        }
-      }
+        // 1. Update open positions & check exits
+        const toClose = [];
+        for (const pos of this.state.openPositions) {
+          const live = coinMap.get(pos.ticker) || coinByName.get(String(pos.name || '').toUpperCase());
+          if (!live || !Number.isFinite(live.close) || live.close <= 0 || live.isOfflineSim) continue;
 
-      for (const [id, price, reason] of toClose) {
-        this.closePosition(id, price, reason);
+          const refPrice = pos.currentPrice > 0 ? pos.currentPrice : pos.entryPrice;
+          const jumpRatio = refPrice > 0 ? Math.abs(live.close - refPrice) / refPrice : 0;
+          if (jumpRatio > 0.35) {
+            this.pushEvent(
+              'SCAN',
+              pos.name,
+              `Ignored anomalous ${round(jumpRatio * 100, 1)}% single-tick price jump on ${pos.name} (${refPrice.toPrecision(5)} -> ${live.close.toPrecision(5)}).`
+            );
+            continue;
+          }
+
+          pos.currentPrice = live.close;
+          pos.currentRecommendAll = live.recommendAll;
+          pos.priceHistory.push({ t: Date.now(), p: live.close });
+          if (pos.priceHistory.length > 60) {
+            pos.priceHistory = pos.priceHistory.slice(-60);
+          }
+
+          if (live.close > pos.highWaterMark) pos.highWaterMark = live.close;
+          if (live.close < pos.lowWaterMark) pos.lowWaterMark = live.close;
+
+          const movePct =
+            pos.side === 'LONG'
+              ? ((live.close - pos.entryPrice) / pos.entryPrice) * 100
+              : ((pos.entryPrice - live.close) / pos.entryPrice) * 100;
+          const mfePct =
+            pos.side === 'LONG'
+              ? ((pos.highWaterMark - pos.entryPrice) / pos.entryPrice) * 100
+              : ((pos.entryPrice - pos.lowWaterMark) / pos.entryPrice) * 100;
+          const maePct =
+            pos.side === 'LONG'
+              ? ((pos.lowWaterMark - pos.entryPrice) / pos.entryPrice) * 100
+              : ((pos.entryPrice - pos.highWaterMark) / pos.entryPrice) * 100;
+          pos.mfePct = Math.max(pos.mfePct || 0, round(mfePct, 2));
+          pos.maePct = Math.min(pos.maePct || 0, round(maePct, 2));
+
+          // Dynamic Trailing Stop Logic
+          const armPct = pos.trailingArmPct ?? this.state.activeParams.trailingArmPct;
+          const offsetPct = pos.trailingOffsetPct ?? this.state.activeParams.trailingOffsetPct;
+          if (movePct >= armPct) {
+            const proposed =
+              pos.side === 'LONG'
+                ? live.close * (1 - offsetPct / 100)
+                : live.close * (1 + offsetPct / 100);
+            if (!pos.trailingArmed) {
+              pos.trailingArmed = true;
+              pos.trailingStop = proposed;
+              pos.stopLoss = pos.side === 'LONG' ? Math.max(pos.stopLoss, proposed) : Math.min(pos.stopLoss, proposed);
+              this.pushEvent('TRAIL_ARMED', pos.name, `Trailing Stop armed for ${pos.name} at ${pos.stopLoss.toPrecision(6)} (+${round(movePct, 2)}%).`);
+            } else {
+              const raised =
+                pos.side === 'LONG'
+                  ? proposed > (pos.trailingStop || pos.stopLoss) * 1.0015
+                  : proposed < (pos.trailingStop || pos.stopLoss) * 0.9985;
+              if (raised) {
+                pos.trailingStop = proposed;
+                pos.stopLoss = pos.side === 'LONG' ? Math.max(pos.stopLoss, proposed) : Math.min(pos.stopLoss, proposed);
+                this.pushEvent('TRAIL_RAISED', pos.name, `Trailing Stop for ${pos.name} raised to ${pos.stopLoss.toPrecision(6)}.`);
+              }
+            }
+          }
+
+          // Exit conditions
+          if (pos.side === 'LONG') {
+            if (live.close >= pos.takeProfit) toClose.push([pos.id, live.close, 'TAKE_PROFIT']);
+            else if (live.close <= pos.stopLoss)
+              toClose.push([pos.id, live.close, pos.trailingArmed ? 'TRAILING_STOP' : 'STOP_LOSS']);
+            else if (live.recommendAll - pos.entryRecommendAll <= -0.55 && movePct < -1.0)
+              toClose.push([pos.id, live.close, 'MOMENTUM_DECAY']);
+          } else {
+            if (live.close >= pos.entryPrice * 1.98) toClose.push([pos.id, live.close, 'LIQUIDATED']);
+            else if (live.close <= pos.takeProfit) toClose.push([pos.id, live.close, 'TAKE_PROFIT']);
+            else if (live.close >= pos.stopLoss)
+              toClose.push([pos.id, live.close, pos.trailingArmed ? 'TRAILING_STOP' : 'STOP_LOSS']);
+            else if (live.recommendAll - pos.entryRecommendAll >= 0.55 && movePct < -1.0)
+              toClose.push([pos.id, live.close, 'MOMENTUM_DECAY']);
+          }
+        }
+
+        for (const [id, price, reason] of toClose) {
+          this.closePosition(id, price, reason);
+        }
+      } else if (this.state.eventLog[0]?.ticker !== 'FEED_GUARD') {
+        this.pushEvent(
+          'SCAN',
+          'FEED_GUARD',
+          'All live market feeds unavailable — position updates, SL/TP exits, and auto-trading are paused to protect paper equity.'
+        );
       }
 
       // 2. Run Multi-Agent Pipeline on liquid candidates
@@ -494,7 +492,7 @@ class PaperTrader {
 
       this.state.pipelineSnapshots = evals.slice(0, 12).map((x) => x.ev);
 
-      if (evals.length > 0 && (manual || this.state.tickCount % 2 === 1)) {
+      if (isLiveFeed && evals.length > 0 && (manual || this.state.tickCount % 2 === 1)) {
         const top = evals[0].ev;
         this.pushEvent(
           'DEBATE',
@@ -504,7 +502,7 @@ class PaperTrader {
       }
 
       // 3. Auto-open positions if enabled
-      if (this.state.autoTrade) {
+      if (this.state.autoTrade && isLiveFeed) {
         let openedThisTick = 0;
         for (const item of evals) {
           if (openedThisTick >= 2) break;
@@ -666,7 +664,14 @@ class PaperTrader {
       const scanRes = await scanTradingView({ search: ticker.split(':')[1] || ticker, limit: 5 });
       coin = scanRes.coins.find((c) => c.ticker === ticker) || scanRes.coins[0];
     }
-    if (!coin) return { ok: false, error: `Coin ${ticker} not found.` };
+    if (!coin || coin.isOfflineSim) {
+      return {
+        ok: false,
+        error: coin?.isOfflineSim
+          ? 'Live market feed is unavailable; orders are paused until live prices resume.'
+          : `Coin ${ticker} not found.`,
+      };
+    }
 
     const ev = evaluateCoin(
       coin,
@@ -691,56 +696,6 @@ class PaperTrader {
     ev.verdictReason = `Manual ${chosenSide} order on ${coin.name}.`;
 
     return this.openPositionFromEval(coin, ev, 'MANUAL');
-  }
-
-  async handleTradingViewWebhook(payload = {}) {
-    const rawAction = String(payload.action || payload.side || 'BUY').toUpperCase();
-    const rawTicker = String(payload.ticker || payload.symbol || 'BINANCE:BTCUSDT').toUpperCase();
-    const ticker = rawTicker.includes(':') ? rawTicker : `BINANCE:${rawTicker}`;
-    const allocationUsd = Number(payload.allocation || payload.notional || 4000);
-
-    if (rawAction === 'CLOSE' || rawAction === 'EXIT' || rawAction === 'FLAT') {
-      const symPart = ticker.split(':')[1] || ticker;
-      const openPos = this.state.openPositions.find(
-        (p) => p.ticker.toUpperCase() === ticker || p.name.toUpperCase() === symPart
-      );
-      if (!openPos) {
-        this.pushEvent('SCAN', symPart, `[TV WEBHOOK] CLOSE ignored — no open position for ${symPart}.`);
-        this.saveState();
-        return { ok: true, action: 'CLOSE', message: `No open position found for ${symPart}.` };
-      }
-      const res = this.closePosition(openPos.id, null, 'TV_WEBHOOK');
-      return { ...res, action: 'CLOSE' };
-    }
-
-    const side = rawAction === 'SELL' || rawAction === 'SHORT' ? 'SHORT' : 'LONG';
-    const map = await fetchSpecificTickers([ticker]);
-    let coin = map.get(ticker) || this.lastCoins.find((c) => c.ticker.toUpperCase() === ticker);
-    if (!coin) {
-      const scanRes = await scanTradingView({ search: ticker.split(':')[1] || ticker, limit: 5 });
-      coin = scanRes.coins.find((c) => c.ticker.toUpperCase() === ticker) || scanRes.coins[0];
-    }
-    if (!coin) return { ok: false, error: `TradingView webhook symbol not found: ${ticker}` };
-
-    const ev = evaluateCoin(
-      coin,
-      this.state.activeParams,
-      this.state.strategyWeights,
-      {
-        equity: this.state.equity,
-        cash: this.state.cash,
-        openCount: this.state.openPositions.length,
-        openTickers: this.state.openPositions.map((p) => p.ticker),
-      },
-      this.state.activeStrategy
-    );
-    ev.trader.side = side;
-    ev.trader.allocationUsd = Math.max(250, Math.min(25000, allocationUsd));
-    ev.trader.stopLoss = side === 'LONG' ? coin.close * (1 - ev.trader.slPct / 100) : coin.close * (1 + ev.trader.slPct / 100);
-    ev.trader.takeProfit = side === 'LONG' ? coin.close * (1 + ev.trader.tpPct / 100) : coin.close * (1 - ev.trader.tpPct / 100);
-    ev.verdictReason = payload.comment ? `TradingView Alert: ${payload.comment}` : `TradingView Webhook ${side} ${coin.name}.`;
-
-    return this.openPositionFromEval(coin, ev, 'WEBHOOK');
   }
 
   updateConfig(patch = {}) {
@@ -773,40 +728,6 @@ class PaperTrader {
 
   reset() {
     this.state = createInitialState();
-    this.saveState();
-    return this.getPublicState();
-  }
-
-  syncBalanceFromBroker(accountSummary) {
-    if (!accountSummary || !Number.isFinite(Number(accountSummary.equity)) || Number(accountSummary.equity) <= 0) {
-      return this.getPublicState();
-    }
-    const targetEquity = round(Number(accountSummary.equity), 2);
-    const providerLabel =
-      accountSummary.provider === 'alpaca_paper' ? 'Alpaca Paper' : 'Binance Testnet';
-
-    if (this.state.openPositions.length === 0 && this.state.closedTrades.length === 0) {
-      this.state.initialBalance = targetEquity;
-      this.state.cash = targetEquity;
-      this.state.equity = targetEquity;
-      this.state.realizedPnl = 0;
-      this.state.unrealizedPnl = 0;
-      this.state.equityCurve = [{ t: Date.now(), equity: targetEquity, realized: 0 }];
-    } else {
-      const openLocked = this.state.openPositions.reduce(
-        (s, p) => s + p.notional + (p.unrealizedPnl || 0),
-        0
-      );
-      this.state.initialBalance = targetEquity;
-      this.state.cash = round(Math.max(0, targetEquity - openLocked), 2);
-      this.recomputeEquity();
-    }
-
-    this.pushEvent(
-      'SCAN',
-      'BROKER',
-      `[BROKER SYNC] Synced Paper Equity with ${providerLabel}: $${targetEquity.toLocaleString('en-US')} ${accountSummary.currency || 'USDT'}.`
-    );
     this.saveState();
     return this.getPublicState();
   }

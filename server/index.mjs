@@ -3,8 +3,7 @@ import { URL } from 'node:url';
 import { scanTradingView } from './services/tradingview.mjs';
 import { evaluateCoin } from './engine/tradingAgents.mjs';
 import { paperTrader } from './engine/paperTrader.mjs';
-import { connectionsStore } from './services/connections.mjs';
-import { testBrokerConnection } from './services/brokerSync.mjs';
+import { authStore } from './services/auth.mjs';
 
 const PORT = Number(process.env.PORT || 3001);
 
@@ -147,121 +146,32 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, result.ok ? 200 : 400, result);
     }
 
-    // === Account & Google Sign-In ===
-    if (pathname === '/api/connections' && req.method === 'GET') {
-      return sendJson(res, 200, connectionsStore.getPublic());
+    // === Google Sign-In ===
+    if (pathname === '/api/auth/me' && req.method === 'GET') {
+      return sendJson(res, 200, authStore.getPublic());
     }
 
     if (pathname === '/api/auth/google-config' && req.method === 'POST') {
       const body = await readBody(req);
-      const connections = connectionsStore.setGoogleClientId(body.googleClientId || '');
-      return sendJson(res, 200, { ok: true, connections });
+      const result = authStore.setGoogleClientId(body.googleClientId || '');
+      return sendJson(res, result.ok ? 200 : 400, result);
     }
 
     if (pathname === '/api/auth/google' && req.method === 'POST') {
       const body = await readBody(req);
-      const result = await connectionsStore.verifyGoogleIdToken(body.credential);
-      if (!result.ok) return sendJson(res, 401, result);
+      const result = await authStore.verifyGoogleIdToken(body.credential);
+      if (!result.ok) {
+        const status = result.error?.includes('not configured') ? 400 : 401;
+        return sendJson(res, status, result);
+      }
       const state = paperTrader.switchUserScope(result.user.id);
-      return sendJson(res, 200, { ok: true, user: result.user, connections: result.connections, state });
-    }
-
-    if (pathname === '/api/auth/local' && req.method === 'POST') {
-      const body = await readBody(req);
-      const result = connectionsStore.signInLocalProfile(body);
-      if (!result.ok) return sendJson(res, 400, result);
-      const state = paperTrader.switchUserScope(result.user.id);
-      return sendJson(res, 200, { ok: true, user: result.user, connections: result.connections, state });
+      return sendJson(res, 200, { ok: true, user: result.user, auth: result.auth, state });
     }
 
     if (pathname === '/api/auth/logout' && req.method === 'POST') {
-      const connections = connectionsStore.signOut();
+      const auth = authStore.signOut();
       const state = paperTrader.switchUserScope(null);
-      return sendJson(res, 200, { ok: true, connections, state });
-    }
-
-    // === Official Broker Paper Sync (Alpaca Paper / Binance Testnet) ===
-    if (pathname === '/api/broker/config' && req.method === 'POST') {
-      const body = await readBody(req);
-      let connections = connectionsStore.updateBrokerConfig(body);
-      let testResult = null;
-      let state = null;
-      if (body.testAfterSave && connectionsStore.getRawBroker().provider !== 'none') {
-        testResult = await testBrokerConnection(connectionsStore.getRawBroker());
-        connections = connectionsStore.setBrokerStatus({
-          connected: testResult.ok,
-          accountSummary: testResult.ok ? testResult.accountSummary : null,
-          lastError: testResult.ok ? null : testResult.error,
-        });
-        if (testResult.ok && testResult.accountSummary?.equity > 0) {
-          const shouldSync =
-            body.syncBalance === true ||
-            (paperTrader.state.openPositions.length === 0 && paperTrader.state.closedTrades.length === 0);
-          if (shouldSync) {
-            state = paperTrader.syncBalanceFromBroker(testResult.accountSummary);
-          }
-        }
-      }
-      return sendJson(res, 200, {
-        ok: testResult ? testResult.ok : true,
-        error: testResult && !testResult.ok ? testResult.error : null,
-        connections,
-        state: state || paperTrader.getPublicState(),
-      });
-    }
-
-    if (pathname === '/api/broker/test' && req.method === 'POST') {
-      const testResult = await testBrokerConnection(connectionsStore.getRawBroker());
-      const connections = connectionsStore.setBrokerStatus({
-        connected: testResult.ok,
-        accountSummary: testResult.ok ? testResult.accountSummary : null,
-        lastError: testResult.ok ? null : testResult.error,
-      });
-      let state = null;
-      if (testResult.ok && testResult.accountSummary?.equity > 0 && paperTrader.state.openPositions.length === 0 && paperTrader.state.closedTrades.length === 0) {
-        state = paperTrader.syncBalanceFromBroker(testResult.accountSummary);
-      }
-      return sendJson(res, testResult.ok ? 200 : 400, {
-        ...testResult,
-        connections,
-        state: state || paperTrader.getPublicState(),
-      });
-    }
-
-    if (pathname === '/api/broker/sync-balance' && req.method === 'POST') {
-      const testResult = await testBrokerConnection(connectionsStore.getRawBroker());
-      const connections = connectionsStore.setBrokerStatus({
-        connected: testResult.ok,
-        accountSummary: testResult.ok ? testResult.accountSummary : null,
-        lastError: testResult.ok ? null : testResult.error,
-      });
-      if (!testResult.ok) {
-        return sendJson(res, 400, { ok: false, error: testResult.error, connections });
-      }
-      const state = paperTrader.syncBalanceFromBroker(testResult.accountSummary);
-      return sendJson(res, 200, { ok: true, accountSummary: testResult.accountSummary, connections, state });
-    }
-
-    // === TradingView Alert Webhook Bridge ===
-    if (pathname === '/api/webhook/regenerate' && req.method === 'POST') {
-      const connections = connectionsStore.regenerateWebhookToken();
-      return sendJson(res, 200, { ok: true, connections });
-    }
-
-    if (pathname === '/api/webhook/tradingview' && req.method === 'POST') {
-      const body = await readBody(req);
-      const token = url.searchParams.get('token') || body.token || '';
-      const expected = connectionsStore.data.webhook.token;
-      if (!token || token !== expected) {
-        return sendJson(res, 401, { ok: false, error: 'Invalid TradingView webhook token.' });
-      }
-      connectionsStore.recordWebhookHit();
-      const result = await paperTrader.handleTradingViewWebhook(body);
-      return sendJson(res, result.ok ? 200 : 400, {
-        ...result,
-        connections: connectionsStore.getPublic(),
-        state: paperTrader.getPublicState(),
-      });
+      return sendJson(res, 200, { ok: true, auth, state });
     }
 
     return sendJson(res, 404, { ok: false, error: `Route not found: ${pathname}` });

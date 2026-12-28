@@ -312,10 +312,10 @@ export function evaluateCoin(coin, params = DEFAULT_PARAMS, weights = DEFAULT_WE
   // Risk Management Gate
   const riskChecks = [];
   let riskPassed = true;
-  const equity = portfolio.equity || 100000;
+  const equity = Math.max(0, Number.isFinite(portfolio.equity) ? portfolio.equity : 100000);
   const openCount = portfolio.openCount || 0;
   const hasTicker = (portfolio.openTickers || []).includes(coin.ticker);
-  const cash = portfolio.cash ?? equity;
+  const cash = Math.max(0, Number.isFinite(portfolio.cash) ? portfolio.cash : equity);
 
   if (side === 'HOLD') {
     riskPassed = false;
@@ -351,7 +351,7 @@ export function evaluateCoin(coin, params = DEFAULT_PARAMS, weights = DEFAULT_WE
   const riskUsd = equity * (params.riskPerTradePct / 100) * clamp(kelly * 1.4, 0.6, 1.35);
   const rawNotional = slPct > 0 ? riskUsd / (slPct / 100) : equity * 0.1;
   const maxNotional = equity * (params.maxAllocationPct / 100);
-  const allocationUsd = round(Math.min(rawNotional, maxNotional, cash * 0.92), 2);
+  const allocationUsd = round(Math.max(0, Math.min(rawNotional, maxNotional, cash * 0.92)), 2);
 
   // Fund Manager Final Gate
   const approved = riskPassed && allocationUsd >= 500 && side !== 'HOLD';

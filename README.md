@@ -12,9 +12,9 @@ Live TradingView Crypto Screener & Multi-Agent AI Paper Trading Studio.
   - **TradingAgents 5-Stage** (Analysts → Bull/Bear Debate → Risk Gate → Fund Manager)
   - **Jesse Trend + ATR Trail** (ADX breakout + EMA ribbon + dynamic ATR trailing stop)
   - **Adaptive Meta-Agent** (Self-learned weighted ensemble)
-- **Paper Trading Engine** — Automated and manual LONG/SHORT execution, dynamic trailing stops, MFE/MAE tracking, and broker paper sync (Alpaca Paper & Binance Testnet).
+- **Paper Trading Engine** — Automated and manual LONG/SHORT execution, dynamic trailing stops, and MFE/MAE tracking.
 - **Self-Learning Lab** — Performance attribution by RSI/ADX regime, walk-forward simulation, and generational parameter optimization.
-- **TradingView Alert Webhook Bridge** — Trigger paper orders or closes directly from TradingView Pine Script alerts.
+- **Google Sign-In** — Per-account isolated paper portfolio and self-learning history (configure `GOOGLE_CLIENT_ID` env var or set via UI).
 - **Per-Browser Isolated State** — On Cloudflare Pages, each visitor gets an isolated session persisted in Cloudflare KV (`KANDLESCOPE_KV`).
 
 ## Architecture
