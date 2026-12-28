@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#131D2D" />
+      <stop offset="100%" stop-color="#080B10" />
+    </linearGradient>
+    <radialGradient id="glow" cx="32" cy="32" r="24" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#06B6D4" stop-opacity="0.22" />
+      <stop offset="70%" stop-color="#10B981" stop-opacity="0.06" />
+      <stop offset="100%" stop-color="#080B10" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="rim" x1="4" y1="4" x2="60" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#06B6D4" stop-opacity="0.55" />
+      <stop offset="100%" stop-color="#10B981" stop-opacity="0.45" />
+    </linearGradient>
+    <linearGradient id="scope" x1="11" y1="11" x2="53" y2="53" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22D3EE" />
+      <stop offset="55%" stop-color="#06B6D4" />
+      <stop offset="100%" stop-color="#10B981" />
+    </linearGradient>
+    <linearGradient id="bullBright" x1="42" y1="20" x2="42" y2="32" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#34D399" />
+      <stop offset="100%" stop-color="#10B981" />
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded dark obsidian tile -->
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#bg)" stroke="url(#rim)" stroke-width="2" />
+  <circle cx="32" cy="32" r="24" fill="url(#glow)" />
+
+  <!-- Scope reticle ring + 4 cardinal ticks -->
+  <circle cx="32" cy="32" r="21" stroke="url(#scope)" stroke-width="3.2" />
+  <g stroke="#22D3EE" stroke-width="3.2" stroke-linecap="round">
+    <line x1="32" y1="7" x2="32" y2="14" />
+    <line x1="32" y1="50" x2="32" y2="57" />
+    <line x1="7" y1="32" x2="14" y2="32" />
+    <line x1="50" y1="32" x2="57" y2="32" />
+  </g>
+
+  <!-- Left candlestick (bearish pullback) -->
+  <line x1="22" y1="26" x2="22" y2="44" stroke="#EF4444" stroke-width="2.6" stroke-linecap="round" />
+  <rect x="18.5" y="30" width="7" height="10" rx="1.8" fill="#EF4444" />
+
+  <!-- Center candlestick (bullish reversal) -->
+  <line x1="32" y1="21" x2="32" y2="42" stroke="#10B981" stroke-width="2.6" stroke-linecap="round" />
+  <rect x="28.5" y="25" width="7" height="12" rx="1.8" fill="#10B981" />
+
+  <!-- Right candlestick (bullish breakout) -->
+  <line x1="42" y1="17" x2="42" y2="36" stroke="#34D399" stroke-width="2.6" stroke-linecap="round" />
+  <rect x="38.5" y="20" width="7" height="12" rx="1.8" fill="url(#bullBright)" />
+</svg>
