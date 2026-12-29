@@ -31,6 +31,10 @@ import {
   formatPublicAlertConfig,
   normalizeAlertConfig,
 } from '../../server/services/alertWebhook.mjs';
+import {
+  checkPulseSentimentAccess,
+  fetchPulseSentiment,
+} from '../../server/services/pulseSentiment.mjs';
 
 const FEE_RATE = 0.001; // 0.10% taker fee
 const SLIPPAGE_RATE = 0.0003; // 0.03% slippage
@@ -1224,6 +1228,18 @@ export async function onRequest(context) {
         { ...res, alerts: formatPublicAlertConfig(existing, wallet), wallet },
         resOpts
       );
+    }
+
+    // === QUANT PulseScope Live Crypto Sentiment ===
+    if (pathname === '/api/sentiment' && request.method === 'GET') {
+      const { wallet } = await resolveWalletState(store, sid, env, false);
+      const gate = checkPulseSentimentAccess(wallet);
+      if (!gate.ok) {
+        return jsonResponse(gate.status, { ...gate, wallet }, resOpts);
+      }
+      const symbol = url.searchParams.get('symbol') || 'BTC';
+      const data = await fetchPulseSentiment(symbol);
+      return jsonResponse(200, data, resOpts);
     }
 
     // === Google Sign-In ===

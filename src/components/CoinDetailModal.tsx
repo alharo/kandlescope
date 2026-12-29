@@ -1,19 +1,46 @@
 import { useEffect, useRef, useState } from 'react';
-import { ExternalLink, Share2, X, TrendingUp, TrendingDown } from 'lucide-react';
-import { ScreenerCoin } from '../types/trading';
+import { ExternalLink, Lock, Newspaper, Share2, Sparkles, X, TrendingUp, TrendingDown } from 'lucide-react';
+import { PulseSentimentResponse, ScreenerCoin, WalletState } from '../types/trading';
 import { fmtCompactUsd, fmtPct, fmtPrice, fmtRatingLabel, fmtStrategyShort, fmtUsd, toEnglishText } from '../utils/format';
 import { shareSignalCard } from '../utils/shareCard';
 
 interface CoinDetailModalProps {
   coin: ScreenerCoin | null;
+  wallet: WalletState | null;
   onClose: () => void;
   onPlaceOrder: (coin: ScreenerCoin, side: 'LONG' | 'SHORT', allocationUsd: number) => void;
+  onOpenWallet: (highlight?: string) => void;
   onNotify?: (msg: string) => void;
 }
 
-export function CoinDetailModal({ coin, onClose, onPlaceOrder, onNotify }: CoinDetailModalProps) {
+export function CoinDetailModal({ coin, wallet, onClose, onPlaceOrder, onOpenWallet, onNotify }: CoinDetailModalProps) {
   const widgetRef = useRef<HTMLDivElement>(null);
   const [allocation, setAllocation] = useState(5000);
+  const [sentiment, setSentiment] = useState<PulseSentimentResponse | null>(null);
+  const [loadingSentiment, setLoadingSentiment] = useState(false);
+
+  const pulseUnlocked = Boolean(wallet?.entitlements?.pulseScopeSentimentEnabled);
+
+  useEffect(() => {
+    if (!coin || !pulseUnlocked) {
+      setSentiment(null);
+      return;
+    }
+    let cancelled = false;
+    setLoadingSentiment(true);
+    fetch(`/api/sentiment?symbol=${encodeURIComponent(coin.ticker)}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data?.ok) setSentiment(data);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoadingSentiment(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [coin?.ticker, pulseUnlocked]);
 
   useEffect(() => {
     if (!coin || !widgetRef.current) return;
@@ -229,6 +256,101 @@ export function CoinDetailModal({ coin, onClose, onPlaceOrder, onNotify }: CoinD
                     <TrendingDown size={13} /> Paper Sell (SHORT)
                   </button>
                 </div>
+              </div>
+
+              {/* PulseScope Live Sentiment (QUANT Tier) */}
+              <div className="debate-box" style={{ overflow: 'visible' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, marginBottom: 6 }}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontWeight: 700, fontSize: 11.5 }}>
+                    <Newspaper size={12} className="cyan" />
+                    PulseScope Live Sentiment
+                  </span>
+                  {pulseUnlocked ? (
+                    <span
+                      className={`badge ${
+                        sentiment?.label === 'BULLISH'
+                          ? 'badge-bull'
+                          : sentiment?.label === 'BEARISH'
+                          ? 'badge-bear'
+                          : 'badge-violet'
+                      }`}
+                    >
+                      {loadingSentiment
+                        ? 'Scanning...'
+                        : sentiment
+                        ? `${sentiment.label} (${sentiment.score >= 0 ? '+' : ''}${sentiment.score})`
+                        : 'QUANT'}
+                    </span>
+                  ) : (
+                    <span className="badge badge-neutral">
+                      <Lock size={9} style={{ marginRight: 3 }} />
+                      QUANT
+                    </span>
+                  )}
+                </div>
+
+                {!pulseUnlocked ? (
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                    <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                      Hold &gt;= {(wallet?.quantMin ?? 50000).toLocaleString('en-US')} ${wallet?.tokenSymbol || 'KANDLE'} for live multi-source crypto news sentiment.
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-primary"
+                      style={{ flexShrink: 0 }}
+                      onClick={() =>
+                        onOpenWallet(
+                          `Hold >= ${(wallet?.quantMin ?? 50000).toLocaleString('en-US')} $${wallet?.tokenSymbol || 'KANDLE'} to unlock PulseScope Live Sentiment.`
+                        )
+                      }
+                    >
+                      <Sparkles size={10} /> Unlock
+                    </button>
+                  </div>
+                ) : loadingSentiment ? (
+                  <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                    Fetching live media mentions for {coin.name}...
+                  </div>
+                ) : sentiment && sentiment.headlines.length > 0 ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                    <div className="mono" style={{ fontSize: 10, color: 'var(--text-muted)' }}>
+                      {sentiment.counts.bullish} Bullish · {sentiment.counts.neutral} Neutral · {sentiment.counts.bearish} Bearish ({sentiment.counts.total} mentions)
+                    </div>
+                    {sentiment.headlines.slice(0, 4).map((h, i) => (
+                      <a
+                        key={`${h.title.slice(0, 20)}-${i}`}
+                        href={h.link}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={{
+                          display: 'flex',
+                          alignItems: 'flex-start',
+                          justifyContent: 'space-between',
+                          gap: 6,
+                          fontSize: 10.5,
+                          color: 'var(--text-secondary)',
+                          textDecoration: 'none',
+                          padding: '3px 0',
+                          borderTop: i > 0 ? '1px solid rgba(148,163,184,0.1)' : undefined,
+                        }}
+                      >
+                        <span style={{ lineHeight: 1.3 }}>{h.title}</span>
+                        <span
+                          className={`mono ${
+                            h.sentiment === 'BULLISH' ? 'pos' : h.sentiment === 'BEARISH' ? 'neg' : ''
+                          }`}
+                          style={{ fontSize: 9.5, fontWeight: 700, flexShrink: 0 }}
+                        >
+                          {h.sentiment === 'BULLISH' ? '+BULL' : h.sentiment === 'BEARISH' ? '-BEAR' : 'NEU'}
+                        </span>
+                      </a>
+                    ))}
+                  </div>
+                ) : (
+                  <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                    No recent headlines matched for {coin.name}.
+                  </div>
+                )}
               </div>
             </div>
           </div>

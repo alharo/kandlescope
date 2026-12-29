@@ -231,6 +231,19 @@ export function TokenTransparencyTab({ wallet, onOpenWallet, onNotify }: TokenTr
                   <ExternalLink size={10} />
                   BaseScan
                 </a>
+                {chainId === 84532 && (
+                  <a
+                    href={`https://base-sepolia.blockscout.com/address/${tokenAddress}?tab=contract`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="btn btn-sm btn-bull"
+                    style={{ textDecoration: 'none' }}
+                    title="Verified Solidity source code on Blockscout"
+                  >
+                    <ShieldCheck size={10} />
+                    Verified Source
+                  </a>
+                )}
               </div>
             </div>
           </div>
