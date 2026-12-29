@@ -8,7 +8,7 @@ export const DEFAULT_ENGINE_SETTINGS = {
   autoTrade: true,
   autoLearn: true,
   autoLearnEvery: 5,
-  activeStrategy: 'adaptive_meta',
+  activeStrategy: 'nfi_x8',
   tickIntervalMs: 8000,
   tradeDirection: 'BOTH',
   maxEntriesPerTick: 2,

@@ -92,7 +92,7 @@ export function HeaderBar({
           <select
             className="select"
             aria-label="Active Agent Strategy"
-            value={state?.activeStrategy || 'adaptive_meta'}
+            value={state?.activeStrategy || 'nfi_x8'}
             onChange={(e) => onChangeStrategy(e.target.value as StrategyId)}
           >
             <option value="adaptive_meta">

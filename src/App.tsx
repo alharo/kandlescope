@@ -673,7 +673,12 @@ export default function App() {
       <SettingsModal
         open={settingsOpen}
         state={state}
+        wallet={wallet}
         onClose={() => setSettingsOpen(false)}
+        onOpenWallet={(msg) => {
+          setSettingsOpen(false);
+          openWalletGate(msg);
+        }}
         onSave={handleSaveSettings}
       />
 
@@ -699,6 +704,7 @@ export default function App() {
         onUpdated={(nextWallet) => {
           setWallet(nextWallet);
           if (nextWallet.connected) setWalletHighlight(null);
+          fetchState();
         }}
         onNotify={notify}
       />

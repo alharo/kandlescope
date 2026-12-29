@@ -16,6 +16,7 @@ import {
   SettingsPreset,
   StrategyId,
   TradeDirection,
+  WalletState,
 } from '../types/trading';
 
 type SettingsTab = 'engine' | 'risk' | 'filters' | 'weights';
@@ -42,7 +43,9 @@ interface SettingsDraft {
 interface SettingsModalProps {
   open: boolean;
   state: PaperState | null;
+  wallet?: WalletState | null;
   onClose: () => void;
+  onOpenWallet?: (msg?: string) => void;
   onSave: (patch: Record<string, unknown>) => Promise<boolean>;
 }
 
@@ -117,11 +120,19 @@ const STRATEGY_WEIGHT_META = [
   },
 ];
 
-export function SettingsModal({ open, state, onClose, onSave }: SettingsModalProps) {
+export function SettingsModal({ open, state, wallet, onClose, onOpenWallet, onSave }: SettingsModalProps) {
   const titleId = useId();
   const strategyId = useId();
   const exchangeId = useId();
   const quoteId = useId();
+  const gateActive = wallet ? wallet.gateMode !== 'off' : false;
+  const allowedStrategies = wallet?.entitlements?.allowedStrategies || [
+    'nfi_x8',
+    'jesse_trend',
+    'trading_agents',
+    'adaptive_meta',
+  ];
+  const isStratLocked = (id: StrategyId) => gateActive && !allowedStrategies.includes(id);
 
   const [tab, setTab] = useState<SettingsTab>('engine');
   const [draft, setDraft] = useState<SettingsDraft | null>(null);
@@ -426,11 +437,22 @@ export function SettingsModal({ open, state, onClose, onSave }: SettingsModalPro
                     id={strategyId}
                     className="select"
                     value={draft.activeStrategy}
-                    onChange={(e) => updateEngine('activeStrategy', e.target.value as StrategyId)}
+                    onChange={(e) => {
+                      const next = e.target.value as StrategyId;
+                      if (isStratLocked(next)) {
+                        onOpenWallet?.(`Strategy "${next}" requires PRO tier ($KANDLE). Connect your wallet to unlock.`);
+                        return;
+                      }
+                      updateEngine('activeStrategy', next);
+                    }}
                   >
-                    <option value="adaptive_meta">Adaptive Meta-Agent (Self-Learned)</option>
+                    <option value="adaptive_meta">
+                      {isStratLocked('adaptive_meta') ? '🔒 ' : ''}Adaptive Meta-Agent (Self-Learned)
+                    </option>
                     <option value="nfi_x8">NostalgiaForInfinity X8 (Freqtrade)</option>
-                    <option value="trading_agents">TradingAgents 5-Stage (LangGraph)</option>
+                    <option value="trading_agents">
+                      {isStratLocked('trading_agents') ? '🔒 ' : ''}TradingAgents 5-Stage (LangGraph)
+                    </option>
                     <option value="jesse_trend">Jesse Trend + ATR Trail (Jesse AI)</option>
                   </select>
                   <div className="setting-hint">
@@ -811,9 +833,15 @@ export function SettingsModal({ open, state, onClose, onSave }: SettingsModalPro
                   <button
                     type="button"
                     className="btn btn-sm btn-primary"
-                    onClick={() => updateEngine('activeStrategy', 'adaptive_meta')}
+                    onClick={() => {
+                      if (isStratLocked('adaptive_meta')) {
+                        onOpenWallet?.('Adaptive Meta-Agent requires PRO tier ($KANDLE). Connect your wallet to unlock.');
+                        return;
+                      }
+                      updateEngine('activeStrategy', 'adaptive_meta');
+                    }}
                   >
-                    Switch to Meta-Agent
+                    {isStratLocked('adaptive_meta') ? '🔒 Unlock Meta-Agent (PRO)' : 'Switch to Meta-Agent'}
                   </button>
                 </div>
               )}

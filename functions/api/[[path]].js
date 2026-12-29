@@ -17,6 +17,7 @@ import {
   checkStrategyAccess,
   checkWalkForwardAccess,
   createNoncePayload,
+  enforceStrategyAccess,
   formatPublicWalletState,
   refreshWalletSessionIfStale,
   resolveGateConfig,
@@ -925,9 +926,17 @@ export async function onRequest(context) {
     }
 
     const auth = await loadAuth(store, sid);
+    const loadEntitledState = async () => {
+      const state = await loadState(store, sid, auth);
+      const { wallet } = await resolveWalletState(store, sid, env, false);
+      if (enforceStrategyAccess(state, wallet)) {
+        await saveState(store, sid, auth, state);
+      }
+      return { state, wallet };
+    };
 
     if (pathname === '/api/screener' && request.method === 'GET') {
-      const state = await loadState(store, sid, auth);
+      const { state } = await loadEntitledState();
       const scanRes = await scanTradingView({
         search: url.searchParams.get('search') || '',
         exchange: url.searchParams.get('exchange') || 'ALL',
@@ -963,7 +972,7 @@ export async function onRequest(context) {
     }
 
     if (pathname === '/api/state' && request.method === 'GET') {
-      const state = await loadState(store, sid, auth);
+      const { state } = await loadEntitledState();
       const interval = state.tickIntervalMs || 8000;
       const shouldAutoTick =
         (state.autoTrade || state.openPositions.length > 0) &&
@@ -979,7 +988,7 @@ export async function onRequest(context) {
     }
 
     if (pathname === '/api/tick' && request.method === 'POST') {
-      const state = await loadState(store, sid, auth);
+      const { state } = await loadEntitledState();
       const ticked = await runTick(sid, state, auth, true);
       if (ticked) {
         await saveState(store, sid, auth, state);
@@ -989,7 +998,7 @@ export async function onRequest(context) {
 
     if (pathname === '/api/paper/order' && request.method === 'POST') {
       const body = await readJsonBody(request);
-      const state = await loadState(store, sid, auth);
+      const { state } = await loadEntitledState();
       const ticker = String(body.ticker || '');
       const coin = await findCoin(sid, ticker);
       if (!coin || coin.isOfflineSim) {
@@ -1173,7 +1182,11 @@ export async function onRequest(context) {
       await saveWalletSession(store, sid, null);
       await store.delete(`sess:${sid}:wallet_nonce`);
       const { wallet } = await resolveWalletState(store, sid, env, false);
-      return jsonResponse(200, { ok: true, wallet }, resOpts);
+      const state = await loadState(store, sid, auth);
+      if (enforceStrategyAccess(state, wallet)) {
+        await saveState(store, sid, auth, state);
+      }
+      return jsonResponse(200, { ok: true, wallet, state: getPublicState(state) }, resOpts);
     }
 
     // === QUANT Signal Alert Webhooks ===

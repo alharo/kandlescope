@@ -404,6 +404,16 @@ export function checkStrategyAccess(strategyId, walletState) {
   };
 }
 
+export function enforceStrategyAccess(state, walletState) {
+  if (!state || !walletState || walletState.gateMode === 'off') return false;
+  const allowed = walletState.entitlements?.allowedStrategies || ['nfi_x8', 'jesse_trend'];
+  if (!allowed.includes(state.activeStrategy)) {
+    state.activeStrategy = allowed[0] || 'nfi_x8';
+    return true;
+  }
+  return false;
+}
+
 export function checkWalkForwardAccess(walletState) {
   if (walletState.gateMode === 'off') return { ok: true };
   const maxRuns = walletState.entitlements?.maxWalkForwardRunsPerDay ?? 2;

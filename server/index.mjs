@@ -5,7 +5,7 @@ import { evaluateCoin } from './engine/tradingAgents.mjs';
 import { paperTrader } from './engine/paperTrader.mjs';
 import { authStore } from './services/auth.mjs';
 import { walletStore } from './services/walletStore.mjs';
-import { checkStrategyAccess, checkWalkForwardAccess } from './services/walletGate.mjs';
+import { checkStrategyAccess, checkWalkForwardAccess, enforceStrategyAccess } from './services/walletGate.mjs';
 import { alertStore } from './services/alertStore.mjs';
 import { checkQuantAlertAccess } from './services/alertWebhook.mjs';
 import { checkPulseSentimentAccess, fetchPulseSentiment } from './services/pulseSentiment.mjs';
@@ -73,6 +73,10 @@ const server = http.createServer(async (req, res) => {
         minVolume: Number(url.searchParams.get('minVolume') || 0),
       });
 
+      const wallet = await walletStore.getStatus(false);
+      if (enforceStrategyAccess(paperTrader.state, wallet)) {
+        paperTrader.saveState();
+      }
       const st = paperTrader.state;
       const portfolioCtx = {
         equity: st.equity,
@@ -103,16 +107,28 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === '/api/state' && req.method === 'GET') {
+      const wallet = await walletStore.getStatus(false);
+      if (enforceStrategyAccess(paperTrader.state, wallet)) {
+        paperTrader.saveState();
+      }
       return sendJson(res, 200, paperTrader.getPublicState());
     }
 
     if (pathname === '/api/tick' && req.method === 'POST') {
+      const wallet = await walletStore.getStatus(false);
+      if (enforceStrategyAccess(paperTrader.state, wallet)) {
+        paperTrader.saveState();
+      }
       const state = await paperTrader.runTick(true);
       return sendJson(res, 200, { ok: true, state });
     }
 
     if (pathname === '/api/paper/order' && req.method === 'POST') {
       const body = await readBody(req);
+      const wallet = await walletStore.getStatus(false);
+      if (enforceStrategyAccess(paperTrader.state, wallet)) {
+        paperTrader.saveState();
+      }
       const result = await paperTrader.manualOrder(body);
       return sendJson(res, result.ok ? 200 : 400, { ...result, state: paperTrader.getPublicState() });
     }
