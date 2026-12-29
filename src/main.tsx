@@ -38,6 +38,10 @@ function getOrCreateSessionId(): string {
   return raw;
 }
 
+const API_BASE = (
+  (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_API_BASE || ''
+).replace(/\/+$/, '');
+
 const sessionId = getOrCreateSessionId();
 const originalFetch = window.fetch.bind(window);
 window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
@@ -55,6 +59,13 @@ window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
       );
       if (!headers.has('X-KS-Session')) {
         headers.set('X-KS-Session', sessionId);
+      }
+      if (API_BASE) {
+        const targetUrl = `${API_BASE}${resolved.pathname}${resolved.search}`;
+        if (input instanceof Request) {
+          return originalFetch(new Request(targetUrl, input), { ...init, headers });
+        }
+        return originalFetch(targetUrl, { ...init, headers });
       }
       return originalFetch(input, { ...init, headers });
     }

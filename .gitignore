@@ -7,3 +7,5 @@ dist/
 .DS_Store
 server/data/
 .agents/
+.firebase/
+firebase-debug*.log
