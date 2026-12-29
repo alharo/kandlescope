@@ -231,9 +231,9 @@ export function TokenTransparencyTab({ wallet, onOpenWallet, onNotify }: TokenTr
                   <ExternalLink size={10} />
                   BaseScan
                 </a>
-                {chainId === 84532 && (
+                {wallet?.blockscoutUrl && (
                   <a
-                    href={`https://base-sepolia.blockscout.com/address/${tokenAddress}?tab=contract`}
+                    href={`${wallet.blockscoutUrl}/address/${tokenAddress}?tab=contract`}
                     target="_blank"
                     rel="noreferrer"
                     className="btn btn-sm btn-bull"
@@ -245,6 +245,61 @@ export function TokenTransparencyTab({ wallet, onOpenWallet, onNotify }: TokenTr
                   </a>
                 )}
               </div>
+            </div>
+
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+              {wallet?.dexBuyUrl ? (
+                <a
+                  href={wallet.dexBuyUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="btn btn-sm btn-primary"
+                  style={{ textDecoration: 'none' }}
+                >
+                  <ExternalLink size={10} />
+                  Buy ${tokenSymbol} on DEX
+                </a>
+              ) : null}
+              {wallet?.lpLockUrl ? (
+                <a
+                  href={wallet.lpLockUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="btn btn-sm btn-bull"
+                  style={{ textDecoration: 'none' }}
+                >
+                  <Lock size={10} />
+                  LP Lock Proof
+                </a>
+              ) : (
+                <span className="badge badge-neutral">LP Lock: Pending Mainnet</span>
+              )}
+              {wallet?.vestingUrl ? (
+                <a
+                  href={wallet.vestingUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="btn btn-sm btn-violet"
+                  style={{ textDecoration: 'none' }}
+                >
+                  <ShieldCheck size={10} />
+                  Team Vesting Proof
+                </a>
+              ) : (
+                <span className="badge badge-neutral">Team Vesting: Pending Mainnet</span>
+              )}
+              {wallet?.treasuryAddress ? (
+                <a
+                  href={`${explorerUrl}/address/${wallet.treasuryAddress}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="btn btn-sm"
+                  style={{ textDecoration: 'none' }}
+                >
+                  <ExternalLink size={10} />
+                  Safe Treasury
+                </a>
+              ) : null}
             </div>
           </div>
         </div>

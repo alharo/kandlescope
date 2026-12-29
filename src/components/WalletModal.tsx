@@ -623,6 +623,18 @@ export function WalletModal({
                 <ExternalLink size={10} />
                 BaseScan
               </a>
+              {wallet?.dexBuyUrl && (
+                <a
+                  href={wallet.dexBuyUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="btn btn-sm btn-primary"
+                  style={{ padding: '2px 6px', textDecoration: 'none' }}
+                >
+                  <ExternalLink size={10} />
+                  Buy ${tokenSymbol}
+                </a>
+              )}
             </div>
           </div>
         </div>
