@@ -1477,6 +1477,7 @@ table.data-table {
 .mobile-bottom-nav,
 .pipeline-mobile-card,
 .mobile-inline-sub,
+.mobile-inline-badge,
 .status-text-short,
 .screener-filter-toggle {
   display: none;
@@ -1679,6 +1680,7 @@ table.data-table {
     flex: 1 1 calc(50% - 3px);
     justify-content: center;
     min-height: 36px;
+    order: 2;
   }
   .header-controls.mobile-expanded .header-divider {
     display: none;
@@ -1732,7 +1734,18 @@ table.data-table {
   .learn-split,
   .learn-col,
   .sub-panel {
+    min-width: 0;
     overflow: visible;
+  }
+  .panel,
+  .workspace-panel,
+  .sub-panel {
+    overflow-x: clip;
+  }
+  .sub-head {
+    flex-wrap: wrap;
+    gap: 5px;
+    min-width: 0;
   }
   .cockpit-main[data-mobile-view="live"] .workspace-panel {
     display: none;
@@ -1868,6 +1881,8 @@ table.data-table {
 
   /* Responsive table column pruning */
   .table-wrap {
+    max-width: 100%;
+    min-width: 0;
     overflow-x: auto;
     overflow-y: visible;
   }
@@ -1889,7 +1904,9 @@ table.data-table {
     gap: 8px;
   }
   .bar-row {
-    grid-template-columns: 58px 1fr 94px;
+    grid-template-columns: 54px minmax(0, 1fr) auto;
+    gap: 5px;
+    font-size: 9.5px;
   }
 
   /* Fixed Mobile Bottom Navigation */
@@ -1977,6 +1994,17 @@ table.data-table {
     font-size: 10px;
     line-height: 1.2;
     margin-top: 1px;
+  }
+  .mobile-inline-badge {
+    display: inline-flex;
+    padding: 0 4px;
+    font-size: 8.5px;
+    line-height: 1.35;
+  }
+  .compact-table th,
+  .compact-table td {
+    padding: 5px 4px;
+    font-size: 10px;
   }
   .hide-xs {
     display: none;

@@ -46,7 +46,7 @@ export function LearningLab({
       <div className="learn-col">
         <div className="sub-panel" style={{ flex: '0 0 auto' }}>
           <div className="sub-head">
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
               <Brain size={13} className="violet" />
               Active Learned Parameters
               {gateActive && wallet && (
@@ -62,7 +62,7 @@ export function LearningLab({
                 </button>
               )}
             </span>
-            <div style={{ display: 'flex', gap: 6 }}>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
               <button type="button" className="btn btn-sm" onClick={onOpenSettings} title="Configure Trading AI settings">
                 <SlidersHorizontal size={11} />
                 Settings
@@ -131,13 +131,13 @@ export function LearningLab({
             <table className="data-table compact-table">
               <thead>
                 <tr>
-                  <th>Agent / GitHub Repo</th>
+                  <th>Agent <span className="col-desktop-only">/ GitHub Repo</span></th>
                   <th className="right">Trades</th>
                   <th className="right">WR</th>
                   <th className="right col-desktop-only">PF</th>
                   <th className="right col-desktop-only">Exp.</th>
                   <th className="right">Net PnL</th>
-                  <th>Weight</th>
+                  <th className="col-sm-hide">Weight</th>
                 </tr>
               </thead>
               <tbody>
@@ -148,7 +148,8 @@ export function LearningLab({
                         {idx === 0 && st.totalTrades > 0 ? '★ ' : ''}
                         {st.name}
                       </div>
-                      <div className="mono" style={{ fontSize: 9, color: 'var(--text-muted)', lineHeight: 1.15 }}>{st.repo}</div>
+                      <div className="mono col-desktop-only" style={{ fontSize: 9, color: 'var(--text-muted)', lineHeight: 1.15 }}>{st.repo}</div>
+                      <div className="mono mobile-inline-sub" style={{ color: 'var(--text-muted)' }}>Wt {st.weight.toFixed(0)}%</div>
                     </td>
                     <td className="right mono">{st.totalTrades}</td>
                     <td className={`right mono ${st.winRate >= 50 ? 'pos' : st.totalTrades > 0 ? 'amber' : ''}`}>
@@ -163,7 +164,7 @@ export function LearningLab({
                     <td className={`right mono ${st.totalPnl >= 0 ? 'pos' : 'neg'}`} style={{ fontWeight: 700 }}>
                       {fmtUsd(st.totalPnl, true)}
                     </td>
-                    <td style={{ minWidth: 90 }}>
+                    <td className="col-sm-hide" style={{ minWidth: 90 }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
                         <div className="bar-track" style={{ flex: 1 }}>
                           <div className="bar-fill" style={{ width: `${Math.min(100, st.weight * 1.4)}%`, background: st.color }} />

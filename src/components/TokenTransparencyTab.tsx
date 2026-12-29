@@ -210,10 +210,10 @@ export function TokenTransparencyTab({ wallet, onOpenWallet, onNotify }: TokenTr
                 fontSize: 11,
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, maxWidth: '100%', flex: '1 1 200px' }}>
                 <ShieldCheck size={13} className="pos" style={{ flexShrink: 0 }} />
-                <span style={{ color: 'var(--text-muted)' }}>Contract:</span>
-                <span className="mono" style={{ color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                <span style={{ color: 'var(--text-muted)', flexShrink: 0 }}>Contract:</span>
+                <span className="mono" style={{ color: 'var(--text-primary)', overflowWrap: 'anywhere', minWidth: 0, fontSize: 10.5 }}>
                   {tokenAddress}
                 </span>
               </div>
@@ -313,7 +313,7 @@ export function TokenTransparencyTab({ wallet, onOpenWallet, onNotify }: TokenTr
           <div style={{ padding: '8px 10px', display: 'flex', flexDirection: 'column', gap: 8 }}>
             {ALLOCATIONS.map((a) => (
               <div key={a.label} style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '2px 8px', fontSize: 11 }}>
                   <span style={{ color: 'var(--text-primary)', fontWeight: 600 }}>{a.label}</span>
                   <span className="mono" style={{ color: 'var(--text-secondary)' }}>
                     {a.pct}% · {a.tokens}
@@ -419,7 +419,7 @@ export function TokenTransparencyTab({ wallet, onOpenWallet, onNotify }: TokenTr
                   </div>
                 )}
 
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
                   <label style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
                     <input
                       type="checkbox"

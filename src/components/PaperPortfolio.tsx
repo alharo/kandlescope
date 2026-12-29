@@ -124,7 +124,7 @@ export function PaperPortfolio({ state, wallet, onClosePosition, onTightenStop, 
               <thead>
                 <tr>
                   <th>Pair</th>
-                  <th>Side</th>
+                  <th className="col-sm-hide">Side</th>
                   <th className="right">Entry / Live</th>
                   <th className="col-desktop-only">SL → TP</th>
                   <th className="right">Unrealized</th>
@@ -150,10 +150,15 @@ export function PaperPortfolio({ state, wallet, onClosePosition, onTightenStop, 
                   return (
                     <tr key={p.id}>
                       <td>
-                        <div className="mono" style={{ fontWeight: 700 }}>{p.name.replace(/USDT$/, '')}</div>
+                        <div className="mono" style={{ fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}>
+                          {p.name.replace(/USDT$/, '')}
+                          <span className={`badge mobile-inline-badge ${p.side === 'LONG' ? 'badge-bull' : 'badge-bear'}`}>
+                            {p.side === 'LONG' ? 'L' : 'S'}
+                          </span>
+                        </div>
                         <div style={{ fontSize: 9, color: 'var(--text-muted)' }}>{fmtStrategyShort(p.leadStrategy || p.strategy)}</div>
                       </td>
-                      <td>
+                      <td className="col-sm-hide">
                         <span className={`badge ${p.side === 'LONG' ? 'badge-bull' : 'badge-bear'}`}>{p.side}</span>
                       </td>
                       <td className="right mono">
@@ -201,7 +206,7 @@ export function PaperPortfolio({ state, wallet, onClosePosition, onTightenStop, 
             <thead>
               <tr>
                 <th>Pair</th>
-                <th>Side</th>
+                <th className="col-sm-hide">Side</th>
                 <th className="col-desktop-only">Agent</th>
                 <th>Exit</th>
                 <th className="right col-desktop-only">MFE/MAE</th>
@@ -228,13 +233,16 @@ export function PaperPortfolio({ state, wallet, onClosePosition, onTightenStop, 
                 return (
                   <tr key={t.id}>
                     <td>
-                      <div className="mono" style={{ fontWeight: 700 }}>
+                      <div className="mono" style={{ fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}>
                         {t.name.replace(/USDT$/, '')}
-                        {t.simulated && <span className="badge badge-violet" style={{ marginLeft: 4, fontSize: 8, padding: '0px 4px' }}>WF</span>}
+                        <span className={`badge mobile-inline-badge ${t.side === 'LONG' ? 'badge-bull' : 'badge-bear'}`}>
+                          {t.side === 'LONG' ? 'L' : 'S'}
+                        </span>
+                        {t.simulated && <span className="badge badge-violet" style={{ fontSize: 8, padding: '0px 4px' }}>WF</span>}
                       </div>
                       <div className="mono" style={{ fontSize: 9, color: 'var(--text-muted)' }}>{fmtTime(t.closedAt)}</div>
                     </td>
-                    <td>
+                    <td className="col-sm-hide">
                       <span className={`badge ${t.side === 'LONG' ? 'badge-bull' : 'badge-bear'}`}>{t.side}</span>
                     </td>
                     <td className="col-desktop-only">
