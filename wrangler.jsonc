@@ -2,6 +2,13 @@
   "name": "kandlescope",
   "compatibility_date": "2026-12-28",
   "pages_build_output_dir": "./dist",
+  "d1_databases": [
+    {
+      "binding": "KANDLESCOPE_DB",
+      "database_name": "kandlescope-db",
+      "database_id": "f75d6984-0e5e-418e-9b63-bb2a86d8c1d2"
+    }
+  ],
   "kv_namespaces": [
     {
       "binding": "KANDLESCOPE_KV",

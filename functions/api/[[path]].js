@@ -126,47 +126,73 @@ function isKvLimitError(err) {
 }
 
 function createStorage(env) {
+  const db = env?.KANDLESCOPE_DB || null;
   const kv = env?.KANDLESCOPE_KV || null;
   return {
+    d1Bound: Boolean(db),
     kvBound: Boolean(kv),
     isWriteLimited() {
-      return Date.now() < kvWriteLimitedUntil;
+      return !db && Date.now() < kvWriteLimitedUntil;
     },
     async get(key) {
       const now = Date.now();
       const cached = memoryStore.get(key);
       const cachedAt = memoryUpdatedAt.get(key) || 0;
       const isGlobal = key.startsWith('global:');
-      const cacheTtl = isGlobal ? 5000 : KV_CHECKPOINT_INTERVAL_MS;
 
-      if (cached !== undefined && (!kv || now < kvWriteLimitedUntil || now - cachedAt < cacheTtl)) {
+      // For global keys (like leaderboard), always read fresh from D1 so all browsers stay 100% in sync!
+      if (!isGlobal && cached !== undefined && (!db && (!kv || now < kvWriteLimitedUntil) || now - cachedAt < KV_CHECKPOINT_INTERVAL_MS)) {
         try {
           return JSON.parse(cached);
         } catch {
           return null;
         }
       }
+
+      if (db) {
+        try {
+          const row = await db.prepare('SELECT v FROM kv_store WHERE k = ?').bind(key).first();
+          if (row && typeof row.v === 'string') {
+            memoryStore.set(key, row.v);
+            memoryUpdatedAt.set(key, now);
+            return JSON.parse(row.v);
+          }
+        } catch (err) {
+          console.warn('[D1 get fallback]', key, err?.message || err);
+        }
+      }
+
+      // Seamless one-time read-through migration from legacy KV if key not yet in D1
       if (kv) {
         try {
           const val = await kv.get(key, { type: 'json' });
           if (val !== null && val !== undefined) {
-            memoryStore.set(key, JSON.stringify(val));
+            const serialized = JSON.stringify(val);
+            memoryStore.set(key, serialized);
             memoryUpdatedAt.set(key, now);
+            if (db) {
+              db.prepare(
+                'INSERT INTO kv_store (k, v, updated_at) VALUES (?, ?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v, updated_at = excluded.updated_at'
+              )
+                .bind(key, serialized, now)
+                .run()
+                .catch(() => {});
+            }
+            return val;
           }
-          return val;
         } catch (err) {
           console.warn('[KV get fallback]', key, err?.message || err);
-          if (cached !== undefined) {
-            try {
-              return JSON.parse(cached);
-            } catch {
-              return null;
-            }
-          }
+        }
+      }
+
+      if (cached !== undefined) {
+        try {
+          return JSON.parse(cached);
+        } catch {
           return null;
         }
       }
-      return cached ? JSON.parse(cached) : null;
+      return null;
     },
     async put(key, value, { memoryOnly = false } = {}) {
       const serialized = JSON.stringify(value);
@@ -174,7 +200,26 @@ function createStorage(env) {
       memoryStore.set(key, serialized);
       memoryUpdatedAt.set(key, now);
 
-      if (memoryOnly || !kv || now < kvWriteLimitedUntil) {
+      if (memoryOnly) {
+        return { persisted: false, limited: false };
+      }
+
+      if (db) {
+        try {
+          await db
+            .prepare(
+              'INSERT INTO kv_store (k, v, updated_at) VALUES (?, ?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v, updated_at = excluded.updated_at'
+            )
+            .bind(key, serialized, now)
+            .run();
+          return { persisted: true, limited: false };
+        } catch (err) {
+          console.warn('[D1 put error — using in-memory fallback]', key, err?.message || err);
+          return { persisted: false, limited: false };
+        }
+      }
+
+      if (!kv || now < kvWriteLimitedUntil) {
         return { persisted: false, limited: now < kvWriteLimitedUntil };
       }
       try {
@@ -193,6 +238,13 @@ function createStorage(env) {
     async delete(key) {
       memoryStore.delete(key);
       memoryUpdatedAt.delete(key);
+      if (db) {
+        try {
+          await db.prepare('DELETE FROM kv_store WHERE k = ?').bind(key).run();
+        } catch (err) {
+          console.warn('[D1 delete fallback]', key, err?.message || err);
+        }
+      }
       if (kv && Date.now() >= kvWriteLimitedUntil) {
         try {
           await kv.delete(key);
@@ -986,7 +1038,7 @@ export async function onRequest(context) {
     if (pathname === '/api/health' && request.method === 'GET') {
       return jsonResponse(
         200,
-        { ok: true, runtime: 'cloudflare-pages', kvBound: store.kvBound, ts: Date.now() },
+        { ok: true, runtime: 'cloudflare-pages', d1Bound: store.d1Bound, kvBound: store.kvBound, ts: Date.now() },
         resOpts
       );
     }
