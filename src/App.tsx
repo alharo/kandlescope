@@ -749,6 +749,7 @@ export default function App() {
         onUpdated={(nextAuth, nextState) => {
           setAuth(nextAuth);
           if (nextState) setState(nextState);
+          fetchWallet();
         }}
         onNotify={notify}
       />

@@ -959,16 +959,34 @@ async function saveAuth(store, sid, auth) {
   await store.put(`sess:${sid}:auth`, auth);
 }
 
-async function loadWalletSession(store, sid) {
+async function loadWalletSession(store, sid, auth = null) {
+  const userId = auth?.activeUser?.id || null;
+  if (userId) {
+    const userWallet = await store.get(`user:${userId}:wallet`);
+    if (userWallet?.address) return userWallet;
+    const sessWallet = await store.get(`sess:${sid}:wallet`);
+    if (sessWallet?.address) {
+      await store.put(`user:${userId}:wallet`, sessWallet);
+      return sessWallet;
+    }
+    return null;
+  }
   const raw = await store.get(`sess:${sid}:wallet`);
   return raw?.address ? raw : null;
 }
 
-async function saveWalletSession(store, sid, session) {
+async function saveWalletSession(store, sid, session, auth = null) {
+  const userId = auth?.activeUser?.id || null;
   if (!session) {
     await store.delete(`sess:${sid}:wallet`);
+    if (userId) {
+      await store.delete(`user:${userId}:wallet`);
+    }
   } else {
     await store.put(`sess:${sid}:wallet`, session);
+    if (userId) {
+      await store.put(`user:${userId}:wallet`, session);
+    }
   }
 }
 
@@ -985,12 +1003,13 @@ async function incrementWalkForwardRunsToday(store, sid) {
   return next;
 }
 
-async function resolveWalletState(store, sid, env, forceRefresh = false) {
+async function resolveWalletState(store, sid, env, forceRefresh = false, auth = null) {
+  const effectiveAuth = auth ?? (await loadAuth(store, sid));
   const config = resolveGateConfig(env);
-  const existing = await loadWalletSession(store, sid);
+  const existing = await loadWalletSession(store, sid, effectiveAuth);
   const { session, refreshed } = await refreshWalletSessionIfStale(existing, config, forceRefresh);
   if (refreshed) {
-    await saveWalletSession(store, sid, session);
+    await saveWalletSession(store, sid, session, effectiveAuth);
   }
   const runsToday = await getWalkForwardRunsToday(store, sid);
   return {
@@ -1324,16 +1343,16 @@ export async function onRequest(context) {
         return jsonResponse(result.status || 400, result, resOpts);
       }
 
-      await saveWalletSession(store, sid, result.session);
+      await saveWalletSession(store, sid, result.session, auth);
       const runsToday = await getWalkForwardRunsToday(store, sid);
       const wallet = formatPublicWalletState(result.session, config, runsToday);
       return jsonResponse(200, { ok: true, wallet }, resOpts);
     }
 
     if (pathname === '/api/wallet/disconnect' && request.method === 'POST') {
-      await saveWalletSession(store, sid, null);
+      await saveWalletSession(store, sid, null, auth);
       await store.delete(`sess:${sid}:wallet_nonce`);
-      const { wallet } = await resolveWalletState(store, sid, env, false);
+      const { wallet } = await resolveWalletState(store, sid, env, false, auth);
       const state = await loadState(store, sid, auth);
       if (enforceStrategyAccess(state, wallet)) {
         await saveState(store, sid, auth, state);
