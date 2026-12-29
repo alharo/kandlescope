@@ -1,4 +1,5 @@
-import { Activity, Bell, BellOff, Brain, Lock, Play, Pause, RefreshCw, RotateCcw, Radar, SlidersHorizontal, Wallet } from 'lucide-react';
+import { useState } from 'react';
+import { Activity, Bell, BellOff, Brain, ChevronDown, ChevronUp, Lock, Menu, Play, Pause, RefreshCw, RotateCcw, Radar, SlidersHorizontal, Wallet, X } from 'lucide-react';
 import { AuthState, PaperState, StrategyId, WalletState } from '../types/trading';
 import { fmtPct, fmtUsd, fmtStrategyShort } from '../utils/format';
 import { GoogleLogo } from './GoogleAuthModal';
@@ -42,6 +43,8 @@ export function HeaderBar({
   onOpenAuth,
   onOpenWallet,
 }: HeaderBarProps) {
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [mobileStatsOpen, setMobileStatsOpen] = useState(false);
   const equity = state?.equity ?? 100000;
   const cash = state?.cash ?? 100000;
   const initial = state?.initialBalance ?? 100000;
@@ -73,25 +76,74 @@ export function HeaderBar({
     ? `KuCoin Live · ${totalScreened.toLocaleString('en-US')} pairs`
     : `Offline Sim · ${totalScreened.toLocaleString('en-US')} pairs`;
 
+  const walletBtnClass = wallet?.connected
+    ? wallet.tier === 'quant'
+      ? 'btn-primary'
+      : wallet.tier === 'pro'
+      ? 'btn-bull'
+      : ''
+    : '';
+
   return (
     <header className="top-header">
       <div className="header-main">
-        <div className="brand-group">
-          <div className="brand-mark">
-            <Radar size={16} />
+        <div className="header-brand-row">
+          <div className="brand-group">
+            <div className="brand-mark">
+              <Radar size={16} />
+            </div>
+            <h1 className="brand-title">
+              KandleScope
+              <span className={`status-pill ${isTV ? '' : 'warn'}`}>
+                <span className="status-dot" />
+                <span className="status-text-full">{sourceText}</span>
+                <span className="status-text-short">
+                  {totalScreened > 0 ? totalScreened.toLocaleString('en-US') : 'Live'}
+                </span>
+              </span>
+            </h1>
           </div>
-          <h1 className="brand-title">
-            KandleScope
-            <span className={`status-pill ${isTV ? '' : 'warn'}`}>
-              <span className="status-dot" />
-              {sourceText}
-            </span>
-          </h1>
+
+          <div className="mobile-top-actions">
+            <button
+              type="button"
+              className={`btn btn-sm ${walletBtnClass}`}
+              onClick={onOpenWallet}
+              aria-label="Open wallet and tier status"
+            >
+              <Wallet size={12} />
+              {wallet?.connected ? wallet.tier.toUpperCase() : 'Wallet'}
+            </button>
+            <button
+              type="button"
+              className={`btn btn-icon ${mobileMenuOpen ? 'btn-primary' : ''}`}
+              aria-expanded={mobileMenuOpen}
+              aria-label="Toggle controls menu"
+              onClick={() => setMobileMenuOpen((v) => !v)}
+              style={{ position: 'relative' }}
+            >
+              {mobileMenuOpen ? <X size={14} /> : <Menu size={14} />}
+              {!mobileMenuOpen && alertsEnabled && (
+                <span
+                  aria-hidden="true"
+                  style={{
+                    position: 'absolute',
+                    top: 3,
+                    right: 3,
+                    width: 6,
+                    height: 6,
+                    borderRadius: '50%',
+                    background: 'var(--bull)',
+                  }}
+                />
+              )}
+            </button>
+          </div>
         </div>
 
-        <div className="header-controls">
+        <div className={`header-controls ${mobileMenuOpen ? 'mobile-expanded' : ''}`}>
           <select
-            className="select"
+            className="select header-strategy-select"
             aria-label="Active Agent Strategy"
             value={state?.activeStrategy || 'nfi_x8'}
             onChange={(e) => onChangeStrategy(e.target.value as StrategyId)}
@@ -118,7 +170,7 @@ export function HeaderBar({
 
           <button
             type="button"
-            className={`toggle-btn ${!autoLearnLocked && state?.autoLearn ? 'active-amber' : ''}`}
+            className={`toggle-btn header-secondary-ctrl ${!autoLearnLocked && state?.autoLearn ? 'active-amber' : ''}`}
             onClick={onToggleAutoLearn}
             title={
               autoLearnLocked
@@ -137,55 +189,59 @@ export function HeaderBar({
             disabled={busyTick || busyLearn}
           >
             <RefreshCw size={11} className={busyTick ? 'spin' : ''} />
-            Scan Now
+            <span>Scan<span className="hide-xs"> Now</span></span>
           </button>
 
-          <span className="header-divider" aria-hidden="true" />
+          <span className="header-divider header-secondary-ctrl" aria-hidden="true" />
 
           <button
             type="button"
-            className={`btn btn-icon ${alertsEnabled ? 'btn-bull' : ''}`}
+            className={`btn btn-icon header-secondary-ctrl ${alertsEnabled ? 'btn-bull' : ''}`}
             onClick={onToggleAlerts}
             title={alertsEnabled ? 'Live Signal Alerts: ON (sound & browser notifications)' : 'Enable Live Signal Alerts (sound & browser notifications)'}
             aria-label={alertsEnabled ? 'Disable live signal alerts' : 'Enable live signal alerts'}
           >
             {alertsEnabled ? <Bell size={12} /> : <BellOff size={12} />}
+            <span className="mobile-btn-label">{alertsEnabled ? 'Alerts: ON' : 'Alerts: OFF'}</span>
           </button>
 
           <button
             type="button"
-            className="btn btn-icon"
-            onClick={onOpenSettings}
+            className="btn btn-icon header-secondary-ctrl"
+            onClick={() => {
+              setMobileMenuOpen(false);
+              onOpenSettings();
+            }}
             title="Configure Trading AI engine, risk, filters, and strategy weights"
             aria-label="Open AI Settings"
           >
             <SlidersHorizontal size={12} />
+            <span className="mobile-btn-label">AI Settings</span>
           </button>
 
           <button
             type="button"
-            className="btn btn-icon"
-            onClick={onReset}
+            className="btn btn-icon header-secondary-ctrl"
+            onClick={() => {
+              setMobileMenuOpen(false);
+              onReset();
+            }}
             title="Reset paper trading portfolio to $100,000"
             aria-label="Reset paper trading portfolio"
           >
             <RotateCcw size={12} />
+            <span className="mobile-btn-label">Reset Desk</span>
           </button>
 
-          <span className="header-divider" aria-hidden="true" />
+          <span className="header-divider header-secondary-ctrl" aria-hidden="true" />
 
           <button
             type="button"
-            className={`btn ${
-              wallet?.connected
-                ? wallet.tier === 'quant'
-                  ? 'btn-primary'
-                  : wallet.tier === 'pro'
-                  ? 'btn-bull'
-                  : ''
-                : ''
-            }`}
-            onClick={onOpenWallet}
+            className={`btn header-secondary-ctrl ${walletBtnClass}`}
+            onClick={() => {
+              setMobileMenuOpen(false);
+              onOpenWallet();
+            }}
             title={
               wallet?.connected && wallet.address
                 ? `${wallet.address} · ${wallet.balanceFormatted} $${wallet.tokenSymbol} (${wallet.tier.toUpperCase()})`
@@ -201,8 +257,11 @@ export function HeaderBar({
           {auth?.activeUser ? (
             <button
               type="button"
-              className="btn btn-bull"
-              onClick={onOpenAuth}
+              className="btn btn-bull header-secondary-ctrl"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                onOpenAuth();
+              }}
               title={`Signed in with Google (${auth.activeUser.email})`}
             >
               {auth.activeUser.picture ? (
@@ -236,8 +295,11 @@ export function HeaderBar({
           ) : (
             <button
               type="button"
-              className="btn"
-              onClick={onOpenAuth}
+              className="btn header-secondary-ctrl"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                onOpenAuth();
+              }}
               title="Sign in with Google to sync your paper portfolio"
             >
               <GoogleLogo size={12} />
@@ -247,7 +309,7 @@ export function HeaderBar({
         </div>
       </div>
 
-      <div className="kpi-strip">
+      <div className={`kpi-strip ${mobileStatsOpen ? 'kpi-expanded' : ''}`}>
         <div className="kpi-cell">
           <div className="kpi-stack">
             <span className="kpi-label">Paper Equity</span>
@@ -257,7 +319,7 @@ export function HeaderBar({
             {fmtPct(totalReturnPct)}
           </span>
         </div>
-        <div className="kpi-cell">
+        <div className="kpi-cell kpi-secondary">
           <div className="kpi-stack">
             <span className="kpi-label">Available Cash</span>
             <span className="kpi-val">{fmtUsd(cash)}</span>
@@ -275,7 +337,7 @@ export function HeaderBar({
           </div>
           <span className="kpi-sub">MTM</span>
         </div>
-        <div className="kpi-cell">
+        <div className="kpi-cell kpi-secondary">
           <div className="kpi-stack">
             <span className="kpi-label">Realized PnL</span>
             <span className={`kpi-val ${realized >= 0 ? 'pos' : 'neg'}`}>
@@ -284,7 +346,7 @@ export function HeaderBar({
           </div>
           <span className="kpi-sub">{state?.closedTrades.length ?? 0} closed</span>
         </div>
-        <div className="kpi-cell">
+        <div className="kpi-cell kpi-secondary">
           <div className="kpi-stack">
             <span className="kpi-label">Win Rate</span>
             <span className={`kpi-val ${winRate >= 50 ? 'pos' : winRate > 0 ? 'amber' : ''}`}>
@@ -295,7 +357,7 @@ export function HeaderBar({
             {state?.analytics?.overall?.wins ?? 0}W/{state?.analytics?.overall?.losses ?? 0}L
           </span>
         </div>
-        <div className="kpi-cell">
+        <div className="kpi-cell kpi-secondary">
           <div className="kpi-stack">
             <span className="kpi-label">Profit Factor</span>
             <span className={`kpi-val ${pf >= 1.3 ? 'pos' : pf >= 1 ? 'amber' : pf > 0 ? 'neg' : ''}`}>
@@ -304,7 +366,7 @@ export function HeaderBar({
           </div>
           <span className="kpi-sub">DD {state?.analytics?.overall?.maxDrawdownPct?.toFixed(1) ?? '0.0'}%</span>
         </div>
-        <div className="kpi-cell">
+        <div className="kpi-cell kpi-secondary kpi-span-mobile">
           <div className="kpi-stack">
             <span className="kpi-label">AI Generation</span>
             <span className="kpi-val cyan">
@@ -315,6 +377,21 @@ export function HeaderBar({
           <span className="kpi-sub">{fmtStrategyShort(bestStrat)}</span>
         </div>
       </div>
+
+      <button
+        type="button"
+        className="kpi-more-toggle"
+        aria-expanded={mobileStatsOpen}
+        onClick={() => setMobileStatsOpen((v) => !v)}
+      >
+        <span className="mono">
+          {state?.openPositions.length ?? 0}/{state?.activeParams.maxOpenPositions ?? 6} open · WR {winRate.toFixed(1)}% · Gen #{gen}
+        </span>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+          {mobileStatsOpen ? 'Less' : 'More stats'}
+          {mobileStatsOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+        </span>
+      </button>
     </header>
   );
 }

@@ -264,20 +264,20 @@ export function LeaderboardPanel({
 
       {/* Leaderboard Table */}
       <div className="sub-panel" style={{ flex: 1 }}>
-        <div className="table-wrap">
+        <div className="table-wrap" tabIndex={0} role="region" aria-label="Global paper trading leaderboard">
           <table className="data-table compact-table">
             <thead>
               <tr>
                 <th style={{ width: 48 }}>Rank</th>
                 <th>Trader</th>
                 <th>Tier</th>
-                <th>Strategy</th>
-                <th className="right">Equity</th>
+                <th className="col-desktop-only">Strategy</th>
+                <th className="right col-desktop-only">Equity</th>
                 <th className="right">Return</th>
                 <th className="right">Win Rate</th>
-                <th className="right">PF</th>
-                <th className="right">Trades</th>
-                <th className="right">Gen</th>
+                <th className="right col-desktop-only">PF</th>
+                <th className="right col-desktop-only">Trades</th>
+                <th className="right col-desktop-only">Gen</th>
               </tr>
             </thead>
             <tbody>
@@ -319,11 +319,11 @@ export function LeaderboardPanel({
                       )}
                     </td>
                     <td>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                         <span style={{ fontWeight: 700 }}>{entry.displayName}</span>
                         {entry.isSelf && <span className="badge badge-cyan">YOU</span>}
                         {entry.walletShort && (
-                          <span className="mono" style={{ fontSize: 9.5, color: 'var(--text-muted)' }}>
+                          <span className="mono col-desktop-only" style={{ fontSize: 9.5, color: 'var(--text-muted)' }}>
                             {entry.walletShort}
                           </span>
                         )}
@@ -332,17 +332,20 @@ export function LeaderboardPanel({
                     <td>
                       <span className={`badge ${tierBadge}`}>{entry.tier.toUpperCase()}</span>
                     </td>
-                    <td className="mono" style={{ fontSize: 10.5, color: 'var(--text-secondary)' }}>
+                    <td className="mono col-desktop-only" style={{ fontSize: 10.5, color: 'var(--text-secondary)' }}>
                       {fmtStrategyShort(entry.activeStrategy)}
                     </td>
-                    <td className="right mono">{fmtUsd(entry.equity)}</td>
+                    <td className="right mono col-desktop-only">{fmtUsd(entry.equity)}</td>
                     <td className={`right mono ${entry.returnPct >= 0 ? 'pos' : 'neg'}`} style={{ fontWeight: 700 }}>
-                      {fmtPct(entry.returnPct)}
+                      <div>{fmtPct(entry.returnPct)}</div>
+                      <div className="mobile-inline-sub" style={{ color: 'var(--text-muted)', fontWeight: 500 }}>
+                        {fmtUsd(entry.equity)}
+                      </div>
                     </td>
                     <td className="right mono">{entry.winRate.toFixed(1)}%</td>
-                    <td className="right mono">{entry.profitFactor.toFixed(2)}</td>
-                    <td className="right mono">{entry.trades}</td>
-                    <td className="right mono violet">#{entry.generation}</td>
+                    <td className="right mono col-desktop-only">{entry.profitFactor.toFixed(2)}</td>
+                    <td className="right mono col-desktop-only">{entry.trades}</td>
+                    <td className="right mono violet col-desktop-only">#{entry.generation}</td>
                   </tr>
                 );
               })}

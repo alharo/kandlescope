@@ -119,14 +119,14 @@ export function PaperPortfolio({ state, wallet, onClosePosition, onTightenStop, 
               TSL arms at +{state.activeParams.trailingArmPct}%
             </span>
           </div>
-          <div className="table-wrap">
+          <div className="table-wrap" tabIndex={0} role="region" aria-label="Open positions">
             <table className="data-table compact-table">
               <thead>
                 <tr>
                   <th>Pair</th>
                   <th>Side</th>
                   <th className="right">Entry / Live</th>
-                  <th>SL → TP</th>
+                  <th className="col-desktop-only">SL → TP</th>
                   <th className="right">Unrealized</th>
                   <th className="right">Action</th>
                 </tr>
@@ -160,7 +160,7 @@ export function PaperPortfolio({ state, wallet, onClosePosition, onTightenStop, 
                         <div>${fmtPrice(p.currentPrice)}</div>
                         <div style={{ fontSize: 9.5, color: 'var(--text-muted)' }}>in ${fmtPrice(p.entryPrice)}</div>
                       </td>
-                      <td>
+                      <td className="col-desktop-only">
                         <div className="sltp-track" style={{ width: 64 }} title={`SL $${fmtPrice(p.stopLoss)} → TP $${fmtPrice(p.takeProfit)}`}>
                           <div className="sltp-fill" style={{ width: `${clamped}%`, background: clamped >= 50 ? '#10B981' : '#EF4444' }} />
                         </div>
@@ -171,7 +171,7 @@ export function PaperPortfolio({ state, wallet, onClosePosition, onTightenStop, 
                       </td>
                       <td className="right">
                         <div style={{ display: 'inline-flex', gap: 3 }}>
-                          <button type="button" className="btn btn-sm btn-amber" onClick={() => onTightenStop(p.id)}>
+                          <button type="button" className="btn btn-sm btn-amber" onClick={() => onTightenStop(p.id)} aria-label={`Tighten trailing stop for ${p.name}`}>
                             <ShieldAlert size={10} />
                           </button>
                           <button type="button" className="btn btn-sm btn-bear" onClick={() => onClosePosition(p.id)}>
@@ -196,15 +196,15 @@ export function PaperPortfolio({ state, wallet, onClosePosition, onTightenStop, 
             Realized: <strong className={state.realizedPnl >= 0 ? 'pos' : 'neg'}>{fmtUsd(state.realizedPnl, true)}</strong>
           </span>
         </div>
-        <div className="table-wrap">
+        <div className="table-wrap" tabIndex={0} role="region" aria-label="Closed trades journal">
           <table className="data-table compact-table">
             <thead>
               <tr>
                 <th>Pair</th>
                 <th>Side</th>
-                <th>Agent</th>
+                <th className="col-desktop-only">Agent</th>
                 <th>Exit</th>
-                <th className="right">MFE/MAE</th>
+                <th className="right col-desktop-only">MFE/MAE</th>
                 <th className="right">Net PnL</th>
               </tr>
             </thead>
@@ -237,7 +237,7 @@ export function PaperPortfolio({ state, wallet, onClosePosition, onTightenStop, 
                     <td>
                       <span className={`badge ${t.side === 'LONG' ? 'badge-bull' : 'badge-bear'}`}>{t.side}</span>
                     </td>
-                    <td>
+                    <td className="col-desktop-only">
                       <span className="badge badge-cyan">{fmtStrategyShort(t.leadStrategy || t.strategy)}</span>
                     </td>
                     <td>
@@ -256,7 +256,7 @@ export function PaperPortfolio({ state, wallet, onClosePosition, onTightenStop, 
                         {shortExit}
                       </span>
                     </td>
-                    <td className="right mono" style={{ fontSize: 9.5 }}>
+                    <td className="right mono col-desktop-only" style={{ fontSize: 9.5 }}>
                       <span className="pos">{fmtPct(t.mfePct)}</span>/<span className="neg">{fmtPct(t.maePct)}</span>
                     </td>
                     <td className={`right mono ${t.pnl >= 0 ? 'pos' : 'neg'}`} style={{ fontWeight: 700 }}>

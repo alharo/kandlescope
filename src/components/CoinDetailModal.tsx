@@ -110,7 +110,7 @@ export function CoinDetailModal({ coin, wallet, onClose, onPlaceOrder, onOpenWal
               Vol: {fmtCompactUsd(coin.quoteVolume)} · {fmtRatingLabel(coin.ratingLabel)}
             </span>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
             {ev && (
               <button
                 type="button"
@@ -149,8 +149,8 @@ export function CoinDetailModal({ coin, wallet, onClose, onPlaceOrder, onOpenWal
 
         <div style={{ padding: 12 }}>
           <div className="modal-grid">
-            <div style={{ minHeight: 380, borderRadius: 9, overflow: 'hidden', border: '1px solid var(--border)', background: '#0a0e15' }}>
-              <div ref={widgetRef} className="tradingview-widget-container" style={{ height: 380, width: '100%' }} />
+            <div className="tv-chart-box" style={{ borderRadius: 9, overflow: 'hidden', border: '1px solid var(--border)', background: '#0a0e15' }}>
+              <div ref={widgetRef} className="tradingview-widget-container tv-chart-inner" style={{ width: '100%' }} />
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>

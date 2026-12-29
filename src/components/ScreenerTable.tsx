@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Flame, Search, Star } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Flame, Search, SlidersHorizontal, Star } from 'lucide-react';
 import { ScreenerCoin, ScreenerResponse } from '../types/trading';
 import { fmtCompactUsd, fmtPct, fmtPrice, fmtRatingLabel, fmtStrategyShort } from '../utils/format';
 
@@ -45,6 +45,7 @@ export function ScreenerTable({
 }: ScreenerTableProps) {
   const [aiFilter, setAiFilter] = useState<AiQuickFilter>('ALL');
   const [watchlist, setWatchlist] = useState<string[]>(loadWatchlist);
+  const [filtersOpen, setFiltersOpen] = useState(false);
 
   const toggleWatch = (ticker: string) => {
     setWatchlist((prev) => {
@@ -96,32 +97,38 @@ export function ScreenerTable({
 
   return (
     <div className="workspace-content">
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 8,
-          padding: '5px 10px',
-          borderBottom: '1px solid var(--border)',
-          flexShrink: 0,
-        }}
-      >
-        <div className="filter-bar">
-          <div style={{ position: 'relative' }}>
+      <div className="screener-toolbar">
+        <div className="screener-search-row">
+          <div className="screener-search-wrap">
             <Search
               size={12}
               style={{ position: 'absolute', left: 7, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }}
             />
             <input
-              className="input"
-              style={{ paddingLeft: 24, width: 170 }}
+              className="input screener-search-input"
               placeholder="Search symbol (BTC, SOL...)"
               value={query.search}
               onChange={(e) => onChangeQuery({ search: e.target.value, page: 1 })}
             />
           </div>
 
+          <button
+            type="button"
+            className={`btn btn-sm screener-filter-toggle ${filtersOpen ? 'btn-primary' : ''}`}
+            aria-expanded={filtersOpen}
+            aria-label="Toggle screener filters"
+            onClick={() => setFiltersOpen((v) => !v)}
+          >
+            <SlidersHorizontal size={11} />
+            Filters
+          </button>
+
+          <span className="mono screener-count-label">
+            {loading ? 'Loading...' : `${totalCount.toLocaleString('en-US')} crypto`}
+          </span>
+        </div>
+
+        <div className={`screener-selects ${filtersOpen ? 'open' : ''}`}>
           <select
             className="select"
             aria-label="Filter Exchange"
@@ -161,82 +168,78 @@ export function ScreenerTable({
             <option value="SELL">Sell</option>
             <option value="STRONG_SELL">Strong Sell</option>
           </select>
-
-          <div className="quick-filter-pills" role="group" aria-label="AI Signal Filters">
-            <button
-              type="button"
-              className={`filter-pill ${aiFilter === 'ALL' ? 'active' : ''}`}
-              onClick={() => setAiFilter('ALL')}
-            >
-              All ({rawCoins.length})
-            </button>
-            <button
-              type="button"
-              className={`filter-pill ${aiFilter === 'APPROVED' ? 'active-amber' : ''}`}
-              onClick={() => setAiFilter('APPROVED')}
-              title="Only pairs that pass Risk Gate and are approved by AI agents"
-            >
-              <Flame size={10} /> AI Approved ({approvedCount})
-            </button>
-            <button
-              type="button"
-              className={`filter-pill ${aiFilter === 'LONG' ? 'active-bull' : ''}`}
-              onClick={() => setAiFilter('LONG')}
-            >
-              LONG ({longCount})
-            </button>
-            <button
-              type="button"
-              className={`filter-pill ${aiFilter === 'SHORT' ? 'active-bear' : ''}`}
-              onClick={() => setAiFilter('SHORT')}
-            >
-              SHORT ({shortCount})
-            </button>
-            <button
-              type="button"
-              className={`filter-pill ${aiFilter === 'WATCHLIST' ? 'active-amber' : ''}`}
-              onClick={() => setAiFilter('WATCHLIST')}
-            >
-              <Star size={10} /> Watchlist ({watchCount})
-            </button>
-          </div>
         </div>
 
-        <span className="mono" style={{ fontSize: 10.5, color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
-          {loading ? 'Loading TradingView...' : `${totalCount.toLocaleString('en-US')} crypto found`}
-        </span>
+        <div className="quick-filter-pills" role="group" aria-label="AI Signal Filters">
+          <button
+            type="button"
+            className={`filter-pill ${aiFilter === 'ALL' ? 'active' : ''}`}
+            onClick={() => setAiFilter('ALL')}
+          >
+            All ({rawCoins.length})
+          </button>
+          <button
+            type="button"
+            className={`filter-pill ${aiFilter === 'APPROVED' ? 'active-amber' : ''}`}
+            onClick={() => setAiFilter('APPROVED')}
+            title="Only pairs that pass Risk Gate and are approved by AI agents"
+          >
+            <Flame size={10} /> AI Approved ({approvedCount})
+          </button>
+          <button
+            type="button"
+            className={`filter-pill ${aiFilter === 'LONG' ? 'active-bull' : ''}`}
+            onClick={() => setAiFilter('LONG')}
+          >
+            LONG ({longCount})
+          </button>
+          <button
+            type="button"
+            className={`filter-pill ${aiFilter === 'SHORT' ? 'active-bear' : ''}`}
+            onClick={() => setAiFilter('SHORT')}
+          >
+            SHORT ({shortCount})
+          </button>
+          <button
+            type="button"
+            className={`filter-pill ${aiFilter === 'WATCHLIST' ? 'active-amber' : ''}`}
+            onClick={() => setAiFilter('WATCHLIST')}
+          >
+            <Star size={10} /> Watchlist ({watchCount})
+          </button>
+        </div>
       </div>
 
-      <div className="table-wrap">
+      <div className="table-wrap" tabIndex={0} role="region" aria-label="TradingView crypto screener">
         <table className="data-table">
           <thead>
             <tr>
               <th className="sortable" onClick={() => toggleSort('name')}>
-                Pair / Exchange {renderSortIcon('name')}
+                Pair <span className="col-desktop-only">/ Exchange</span> {renderSortIcon('name')}
               </th>
               <th className="right sortable" onClick={() => toggleSort('close')}>
                 Price {renderSortIcon('close')}
               </th>
-              <th className="right sortable" onClick={() => toggleSort('change')}>
+              <th className="right sortable col-sm-hide" onClick={() => toggleSort('change')}>
                 24h % {renderSortIcon('change')}
               </th>
-              <th className="right sortable" onClick={() => toggleSort('change|60')}>
+              <th className="right sortable col-desktop-only" onClick={() => toggleSort('change|60')}>
                 1h % {renderSortIcon('change|60')}
               </th>
-              <th className="right sortable" onClick={() => toggleSort('Value.Traded')}>
+              <th className="right sortable col-desktop-only" onClick={() => toggleSort('Value.Traded')}>
                 Vol Traded {renderSortIcon('Value.Traded')}
               </th>
-              <th className="right sortable" onClick={() => toggleSort('RSI')}>
+              <th className="right sortable col-desktop-only" onClick={() => toggleSort('RSI')}>
                 RSI (14) {renderSortIcon('RSI')}
               </th>
-              <th className="right sortable" onClick={() => toggleSort('ADX|60')}>
+              <th className="right sortable col-desktop-only" onClick={() => toggleSort('ADX|60')}>
                 ADX 1h {renderSortIcon('ADX|60')}
               </th>
-              <th className="sortable" onClick={() => toggleSort('Recommend.All')}>
+              <th className="sortable col-desktop-only" onClick={() => toggleSort('Recommend.All')}>
                 TV Rating {renderSortIcon('Recommend.All')}
               </th>
-              <th>AI Score &amp; Signal</th>
-              <th className="right">Paper Trade</th>
+              <th>AI <span className="col-desktop-only">Score &amp; </span>Signal</th>
+              <th className="right">Trade</th>
             </tr>
           </thead>
           <tbody>
@@ -278,30 +281,33 @@ export function ScreenerTable({
                       <span className="mono" style={{ fontWeight: 700, color: 'var(--text-primary)' }}>
                         {c.name}
                       </span>
-                      <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>
+                      <span className="col-desktop-only" style={{ fontSize: 10, color: 'var(--text-muted)' }}>
                         {c.exchange}
                       </span>
                     </div>
                   </td>
                   <td className="right mono" style={{ fontWeight: 600 }}>
-                    ${fmtPrice(c.close)}
+                    <div>${fmtPrice(c.close)}</div>
+                    <div className={`mobile-inline-sub mono ${c.change >= 0 ? 'pos' : 'neg'}`}>
+                      {fmtPct(c.change)}
+                    </div>
                   </td>
-                  <td className={`right mono ${c.change >= 0 ? 'pos' : 'neg'}`}>
+                  <td className={`right mono col-sm-hide ${c.change >= 0 ? 'pos' : 'neg'}`}>
                     {fmtPct(c.change)}
                   </td>
-                  <td className={`right mono ${c.change1h >= 0 ? 'pos' : 'neg'}`}>
+                  <td className={`right mono col-desktop-only ${c.change1h >= 0 ? 'pos' : 'neg'}`}>
                     {fmtPct(c.change1h)}
                   </td>
-                  <td className="right mono" style={{ color: 'var(--text-secondary)' }}>
+                  <td className="right mono col-desktop-only" style={{ color: 'var(--text-secondary)' }}>
                     {fmtCompactUsd(c.quoteVolume)}
                   </td>
-                  <td className={`right mono ${rsiClass}`} style={{ fontWeight: rsiClass ? 700 : 500 }}>
+                  <td className={`right mono col-desktop-only ${rsiClass}`} style={{ fontWeight: rsiClass ? 700 : 500 }}>
                     {c.rsi.toFixed(1)}
                   </td>
-                  <td className="right mono" style={{ color: c.adx1h >= 25 ? 'var(--cyan)' : 'var(--text-secondary)' }}>
+                  <td className="right mono col-desktop-only" style={{ color: c.adx1h >= 25 ? 'var(--cyan)' : 'var(--text-secondary)' }}>
                     {c.adx1h.toFixed(1)}
                   </td>
-                  <td>
+                  <td className="col-desktop-only">
                     <span className={`badge ${ratingBadge}`}>
                       {fmtRatingLabel(c.ratingLabel)} ({c.recommendAll.toFixed(2)})
                     </span>
@@ -312,11 +318,11 @@ export function ScreenerTable({
                         {sig} · {c.agent?.agentScore ?? 50}
                       </span>
                       {c.agent?.approved && (
-                        <span className="badge badge-cyan" title="Passed all Risk Gate checks">
+                        <span className="badge badge-cyan col-desktop-only" title="Passed all Risk Gate checks">
                           ✓ PASS
                         </span>
                       )}
-                      <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>
+                      <span className="col-desktop-only" style={{ fontSize: 10, color: 'var(--text-muted)' }}>
                         {fmtStrategyShort(c.agent?.leadStrategy || '')}
                       </span>
                     </div>

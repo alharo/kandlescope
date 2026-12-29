@@ -47,10 +47,10 @@ export function LiveAgentAnimation({
 
   return (
     <section className="panel">
-      <div className="panel-head">
+      <div className="panel-head pipeline-head">
         <h2 className="panel-title">
           <Bot size={14} className="cyan" />
-          Live Multi-Agent Pipeline
+          <span>Live Multi-Agent Pipeline</span>
           {active && (
             <span
               className={`badge ${
@@ -67,9 +67,10 @@ export function LiveAgentAnimation({
             </span>
           )}
         </h2>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <span className="mono" style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
-            Cycle #{tickCount} · {totalScreened.toLocaleString('en-US')} pairs
+        <div className="pipeline-head-meta">
+          <span className="mono" style={{ fontSize: 10.5, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+            <span>Cycle #{tickCount}</span>
+            <span className="pipeline-pairs-meta"> · {totalScreened.toLocaleString('en-US')} pairs</span>
           </span>
           <button type="button" className="btn btn-sm" onClick={() => setPaused((p) => !p)}>
             {paused ? 'Auto-Cycle' : 'Pause'}
@@ -245,6 +246,50 @@ export function LiveAgentAnimation({
           </svg>
         </div>
 
+        {/* Mobile-Friendly Pipeline Summary Card (replaces cramped SVG on <= 768px) */}
+        {active && (
+          <div className="pipeline-mobile-card">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+              <div style={{ minWidth: 0 }}>
+                <div className="mono" style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-primary)' }}>
+                  {active.name}{' '}
+                  <span style={{ color: 'var(--cyan)', fontSize: 12 }}>${fmtPrice(active.price)}</span>
+                </div>
+                <div className="mono" style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
+                  {fmtStrategyShort(active.leadStrategy)} · R:R {active.trader.rrRatio}x
+                </div>
+              </div>
+              <span
+                className={`badge ${active.approved ? 'badge-bull' : 'badge-amber'}`}
+                style={{ fontSize: 10.5 }}
+              >
+                {active.riskChecks.filter((c) => c.ok).length}/{active.riskChecks.length} PASS
+              </span>
+            </div>
+            <div className="pipeline-mobile-analysts">
+              {[
+                { label: 'Technical', val: active.analysts.technical, color: '#06B6D4' },
+                { label: 'Flow / MACD', val: active.analysts.flow, color: '#10B981' },
+                { label: 'Volatility', val: active.analysts.volatility, color: '#F59E0B' },
+                { label: 'TV Sentiment', val: active.analysts.sentiment, color: '#A78BFA' },
+              ].map((item) => (
+                <div key={item.label} className="pipeline-mobile-analyst">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11 }}>
+                    <span style={{ color: 'var(--text-secondary)', fontWeight: 600 }}>{item.label}</span>
+                    <span className="mono" style={{ color: item.color, fontWeight: 700 }}>{item.val}</span>
+                  </div>
+                  <div className="gauge-bar-track">
+                    <div
+                      className="gauge-bar-fill"
+                      style={{ width: `${item.val}%`, background: item.color }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* Live Ticker Chips */}
         {snapshots.length > 0 && (
           <div className="ticker-chips">
@@ -271,7 +316,7 @@ export function LiveAgentAnimation({
         {active && (
           <div className="debate-strip">
             <div className="debate-box">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                 <span style={{ fontWeight: 700, fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                   <Swords size={12} className="cyan" />
                   Debate: {active.name}
@@ -305,7 +350,7 @@ export function LiveAgentAnimation({
                 <div className="tug-bull" style={{ width: `${bullPct}%` }} />
                 <div className="tug-bear" style={{ width: `${100 - bullPct}%` }} />
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+              <div className="debate-cols">
                 <div>
                   <div className="pos" style={{ fontSize: 10.5, fontWeight: 700, marginBottom: 2 }}>
                     BULL ({active.debate.bullScore})

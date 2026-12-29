@@ -127,15 +127,15 @@ export function LearningLab({
             </span>
             <span className="badge badge-violet">Lead: {fmtStrategyShort(analytics.bestStrategyId)}</span>
           </div>
-          <div className="table-wrap">
+          <div className="table-wrap" tabIndex={0} role="region" aria-label="GitHub strategy leaderboard">
             <table className="data-table compact-table">
               <thead>
                 <tr>
                   <th>Agent / GitHub Repo</th>
                   <th className="right">Trades</th>
                   <th className="right">WR</th>
-                  <th className="right">PF</th>
-                  <th className="right">Exp.</th>
+                  <th className="right col-desktop-only">PF</th>
+                  <th className="right col-desktop-only">Exp.</th>
                   <th className="right">Net PnL</th>
                   <th>Weight</th>
                 </tr>
@@ -154,10 +154,10 @@ export function LearningLab({
                     <td className={`right mono ${st.winRate >= 50 ? 'pos' : st.totalTrades > 0 ? 'amber' : ''}`}>
                       {st.winRate.toFixed(1)}%
                     </td>
-                    <td className={`right mono ${st.profitFactor >= 1.3 ? 'pos' : st.totalTrades > 0 ? 'amber' : ''}`}>
+                    <td className={`right mono col-desktop-only ${st.profitFactor >= 1.3 ? 'pos' : st.totalTrades > 0 ? 'amber' : ''}`}>
                       {st.profitFactor.toFixed(2)}
                     </td>
-                    <td className={`right mono ${st.expectancyPct >= 0 ? 'pos' : 'neg'}`}>
+                    <td className={`right mono col-desktop-only ${st.expectancyPct >= 0 ? 'pos' : 'neg'}`}>
                       {fmtPct(st.expectancyPct)}
                     </td>
                     <td className={`right mono ${st.totalPnl >= 0 ? 'pos' : 'neg'}`} style={{ fontWeight: 700 }}>
@@ -231,7 +231,7 @@ export function LearningLab({
 
       {/* Right Column: Ongoing Diagnostics + Generation Timeline */}
       <div className="learn-col">
-        <div className="sub-panel" style={{ flex: '0 0 42%' }}>
+        <div className="sub-panel diag-panel">
           <div className="sub-head">
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
               <ShieldCheck size={13} className="cyan" />

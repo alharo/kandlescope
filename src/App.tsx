@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Brain, Coins, FlaskConical, Play, Radar, Sparkles, Trophy, Wallet, X } from 'lucide-react';
+import { AlertTriangle, Bot, Brain, Coins, FlaskConical, Play, Radar, Sparkles, Trophy, Wallet, X } from 'lucide-react';
 import { HeaderBar } from './components/HeaderBar';
 import { LiveAgentAnimation } from './components/LiveAgentAnimation';
 import { LivePositionStage } from './components/LivePositionStage';
@@ -16,10 +16,18 @@ import { AuthState, PaperState, ScreenerCoin, ScreenerResponse, StrategyId, Wall
 import { fireSignalNotification, requestAlertPermission } from './utils/alerts';
 
 type TabKey = 'screener' | 'portfolio' | 'learning' | 'leaderboard' | 'token';
+type MobileView = 'live' | 'screener' | 'portfolio' | 'learning' | 'arena';
 
 export default function App() {
   const [tab, setTab] = useState<TabKey>('screener');
+  const [mobileView, setMobileView] = useState<MobileView>('live');
+  const [mobileLivePane, setMobileLivePane] = useState<'pipeline' | 'positions'>('pipeline');
   const [state, setState] = useState<PaperState | null>(null);
+
+  const navigateTab = useCallback((next: TabKey) => {
+    setTab(next);
+    setMobileView(next === 'token' || next === 'leaderboard' ? 'arena' : next);
+  }, []);
   const [screener, setScreener] = useState<ScreenerResponse | null>(null);
   const [loadingScreener, setLoadingScreener] = useState(false);
   const [busyTick, setBusyTick] = useState(false);
@@ -274,7 +282,7 @@ export default function App() {
         openWalletGate(json.error);
       } else if (json.ok) {
         notify(`Simulated ${json.count} trades → Gen #${json.generation.generation} (${json.generation.bestStrategyName} leads).`);
-        setTab('learning');
+        navigateTab('learning');
       } else {
         notify(json.error || 'Simulation failed.');
       }
@@ -547,54 +555,63 @@ export default function App() {
       )}
 
       {toast && (
-        <div
-          style={{
-            position: 'fixed',
-            bottom: 14,
-            right: 14,
-            zIndex: 80,
-            padding: '7px 12px',
-            borderRadius: 8,
-            background: '#111a28',
-            border: '1px solid var(--cyan-border)',
-            color: '#e5edf5',
-            boxShadow: '0 8px 24px rgba(0,0,0,0.48)',
-            fontSize: 11.5,
-            fontWeight: 500,
-          }}
-        >
+        <div className="app-toast" role="status" aria-live="polite">
           {toast}
         </div>
       )}
 
-      <main className="cockpit-main">
+      <main className="cockpit-main" data-mobile-view={mobileView}>
         {/* Row 1: Live Informative Animations */}
-        <div className="arena-grid">
-          <LiveAgentAnimation
-            snapshots={state?.pipelineSnapshots || []}
-            totalScreened={screener?.totalCount || state?.lastTotalMarketCount || 0}
-            tickCount={state?.tickCount || 0}
-            onSelectCoinTicker={handleSelectTicker}
-            onNotify={notify}
-          />
-          <LivePositionStage
-            openPositions={state?.openPositions || []}
-            events={state?.eventLog || []}
-            onClosePosition={handleClosePosition}
-            onTightenStop={handleTightenStop}
-          />
+        <div className="arena-grid" data-mobile-pane={mobileLivePane}>
+          <div className="mobile-subtabs" role="tablist" aria-label="Live AI views">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mobileLivePane === 'pipeline'}
+              className={`tab-btn ${mobileLivePane === 'pipeline' ? 'active' : ''}`}
+              onClick={() => setMobileLivePane('pipeline')}
+            >
+              <Bot size={13} /> AI Pipeline
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mobileLivePane === 'positions'}
+              className={`tab-btn ${mobileLivePane === 'positions' ? 'active' : ''}`}
+              onClick={() => setMobileLivePane('positions')}
+            >
+              <Wallet size={13} /> Positions ({state?.openPositions.length ?? 0}) &amp; Log
+            </button>
+          </div>
+          <div className="arena-pane arena-pane-pipeline">
+            <LiveAgentAnimation
+              snapshots={state?.pipelineSnapshots || []}
+              totalScreened={screener?.totalCount || state?.lastTotalMarketCount || 0}
+              tickCount={state?.tickCount || 0}
+              onSelectCoinTicker={handleSelectTicker}
+              onNotify={notify}
+            />
+          </div>
+          <div className="arena-pane arena-pane-positions">
+            <LivePositionStage
+              openPositions={state?.openPositions || []}
+              events={state?.eventLog || []}
+              onClosePosition={handleClosePosition}
+              onTightenStop={handleTightenStop}
+            />
+          </div>
         </div>
 
         {/* Row 2: Tabbed Single-Screen Workspace */}
         <section className="panel workspace-panel">
-          <div className="panel-head">
+          <div className="panel-head workspace-desktop-head">
             <div className="tab-group" role="tablist" aria-label="Main workspace tabs">
               <button
                 type="button"
                 role="tab"
                 aria-selected={tab === 'screener'}
                 className={`tab-btn ${tab === 'screener' ? 'active' : ''}`}
-                onClick={() => setTab('screener')}
+                onClick={() => navigateTab('screener')}
               >
                 <Radar size={13} /> TradingView Screener
               </button>
@@ -603,7 +620,7 @@ export default function App() {
                 role="tab"
                 aria-selected={tab === 'portfolio'}
                 className={`tab-btn ${tab === 'portfolio' ? 'active' : ''}`}
-                onClick={() => setTab('portfolio')}
+                onClick={() => navigateTab('portfolio')}
               >
                 <Wallet size={13} /> Paper Portfolio ({state?.openPositions.length ?? 0})
               </button>
@@ -612,10 +629,37 @@ export default function App() {
                 role="tab"
                 aria-selected={tab === 'learning'}
                 className={`tab-btn ${tab === 'learning' ? 'active' : ''}`}
-                onClick={() => setTab('learning')}
+                onClick={() => navigateTab('learning')}
               >
                 <Brain size={13} /> Learning Lab (Gen #{state?.generations?.[0]?.generation ?? 0})
               </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'leaderboard'}
+                className={`tab-btn ${tab === 'leaderboard' ? 'active' : ''}`}
+                onClick={() => navigateTab('leaderboard')}
+              >
+                <Trophy size={13} /> Leaderboard
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'token'}
+                className={`tab-btn ${tab === 'token' ? 'active' : ''}`}
+                onClick={() => navigateTab('token')}
+              >
+                <Coins size={13} /> $KANDLE &amp; Alerts
+              </button>
+            </div>
+
+            <span style={{ fontSize: 10.5, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+              Paper trading &amp; open-source agent research only — not financial advice.
+            </span>
+          </div>
+
+          {mobileView === 'arena' && (
+            <div className="mobile-subtabs mobile-arena-subtabs" role="tablist" aria-label="Arena views">
               <button
                 type="button"
                 role="tab"
@@ -635,11 +679,7 @@ export default function App() {
                 <Coins size={13} /> $KANDLE &amp; Alerts
               </button>
             </div>
-
-            <span style={{ fontSize: 10.5, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
-              Paper trading &amp; open-source agent research only — not financial advice.
-            </span>
-          </div>
+          )}
 
           {tab === 'screener' && (
             <ScreenerTable
@@ -717,6 +757,61 @@ export default function App() {
           )}
         </section>
       </main>
+
+      <nav className="mobile-bottom-nav" aria-label="Mobile navigation">
+        <button
+          type="button"
+          className={mobileView === 'live' ? 'active' : ''}
+          aria-current={mobileView === 'live' ? 'page' : undefined}
+          onClick={() => setMobileView('live')}
+        >
+          <Bot size={18} aria-hidden="true" />
+          <span>Live</span>
+        </button>
+        <button
+          type="button"
+          className={mobileView === 'screener' ? 'active' : ''}
+          aria-current={mobileView === 'screener' ? 'page' : undefined}
+          onClick={() => navigateTab('screener')}
+        >
+          <Radar size={18} aria-hidden="true" />
+          <span>Screener</span>
+        </button>
+        <button
+          type="button"
+          className={mobileView === 'portfolio' ? 'active' : ''}
+          aria-current={mobileView === 'portfolio' ? 'page' : undefined}
+          onClick={() => navigateTab('portfolio')}
+          style={{ position: 'relative' }}
+        >
+          <Wallet size={18} aria-hidden="true" />
+          <span>Portfolio</span>
+          {(state?.openPositions.length ?? 0) > 0 && (
+            <span className="nav-badge">{state?.openPositions.length}</span>
+          )}
+        </button>
+        <button
+          type="button"
+          className={mobileView === 'learning' ? 'active' : ''}
+          aria-current={mobileView === 'learning' ? 'page' : undefined}
+          onClick={() => navigateTab('learning')}
+        >
+          <Brain size={18} aria-hidden="true" />
+          <span>Lab</span>
+        </button>
+        <button
+          type="button"
+          className={mobileView === 'arena' ? 'active' : ''}
+          aria-current={mobileView === 'arena' ? 'page' : undefined}
+          onClick={() => {
+            setMobileView('arena');
+            if (tab !== 'leaderboard' && tab !== 'token') setTab('leaderboard');
+          }}
+        >
+          <Trophy size={18} aria-hidden="true" />
+          <span>Arena</span>
+        </button>
+      </nav>
 
       <CoinDetailModal
         coin={selectedCoin}

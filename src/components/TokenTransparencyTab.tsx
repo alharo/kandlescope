@@ -201,6 +201,7 @@ export function TokenTransparencyTab({ wallet, onOpenWallet, onNotify }: TokenTr
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
+                flexWrap: 'wrap',
                 gap: 8,
                 padding: '6px 9px',
                 borderRadius: 7,
