@@ -106,7 +106,7 @@ export function LivePositionStage({
             aria-label="Select open position"
             value={activePos?.id || ''}
             onChange={(e) => setSelectedId(e.target.value)}
-            style={{ padding: '2px 6px', fontSize: 10.5 }}
+            style={{ padding: '2px 6px', fontSize: 10.5, maxWidth: '100%', minWidth: 0 }}
           >
             {openPositions.map((p) => (
               <option key={p.id} value={p.id}>
