@@ -1,9 +1,10 @@
-import { Brain, FlaskConical, ShieldCheck, SlidersHorizontal, Trophy, Zap } from 'lucide-react';
-import { PaperState } from '../types/trading';
+import { Brain, FlaskConical, Lock, ShieldCheck, SlidersHorizontal, Trophy, Zap } from 'lucide-react';
+import { PaperState, WalletState } from '../types/trading';
 import { fmtPct, fmtStrategyShort, fmtTime, fmtUsd, toEnglishText } from '../utils/format';
 
 interface LearningLabProps {
   state: PaperState;
+  wallet: WalletState | null;
   busyLearn: boolean;
   busySim: boolean;
   onLearnApply: () => void;
@@ -11,10 +12,12 @@ interface LearningLabProps {
   onTightenStop: (id: string) => void;
   onClosePosition: (id: string) => void;
   onOpenSettings: () => void;
+  onOpenWallet: () => void;
 }
 
 export function LearningLab({
   state,
+  wallet,
   busyLearn,
   busySim,
   onLearnApply,
@@ -22,12 +25,19 @@ export function LearningLab({
   onTightenStop,
   onClosePosition,
   onOpenSettings,
+  onOpenWallet,
 }: LearningLabProps) {
   const analytics = state.analytics;
   const leaderboard = analytics?.strategyLeaderboard || [];
   const ongoing = analytics?.ongoingDiagnostics || [];
   const gens = state.generations || [];
   const params = state.activeParams;
+
+  const gateActive = wallet ? wallet.gateMode !== 'off' : false;
+  const maxRuns = wallet?.entitlements?.maxWalkForwardRunsPerDay ?? 2;
+  const usedRuns = wallet?.walkForwardRunsToday ?? 0;
+  const isUnlimited = maxRuns >= 9999;
+  const simQuotaReached = gateActive && !isUnlimited && usedRuns >= maxRuns;
 
   return (
     <div className="learn-split">
@@ -38,15 +48,33 @@ export function LearningLab({
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
               <Brain size={13} className="violet" />
               Active Learned Parameters
+              {gateActive && wallet && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  style={{ padding: '1px 6px', fontSize: 9.5, marginLeft: 4 }}
+                  onClick={onOpenWallet}
+                  title="Daily Walk-Forward Simulation quota based on your $KANDLE tier"
+                >
+                  {simQuotaReached && <Lock size={9} />}
+                  {isUnlimited ? 'QUANT · Unlimited WF' : `${usedRuns}/${maxRuns} WF today (${wallet.tier.toUpperCase()})`}
+                </button>
+              )}
             </span>
             <div style={{ display: 'flex', gap: 6 }}>
               <button type="button" className="btn btn-sm" onClick={onOpenSettings} title="Configure Trading AI settings">
                 <SlidersHorizontal size={11} />
                 Settings
               </button>
-              <button type="button" className="btn btn-sm btn-amber" disabled={busySim || busyLearn} onClick={onSimulate}>
-                <FlaskConical size={11} className={busySim ? 'spin' : ''} />
-                {busySim ? 'Simulating...' : 'Walk-Forward Sim'}
+              <button
+                type="button"
+                className="btn btn-sm btn-amber"
+                disabled={busySim || busyLearn}
+                onClick={simQuotaReached ? onOpenWallet : onSimulate}
+                title={simQuotaReached ? 'Daily Walk-Forward limit reached — connect wallet with $KANDLE to unlock' : 'Run walk-forward simulation'}
+              >
+                {simQuotaReached ? <Lock size={11} /> : <FlaskConical size={11} className={busySim ? 'spin' : ''} />}
+                {busySim ? 'Simulating...' : simQuotaReached ? 'Unlock More Sims' : 'Walk-Forward Sim'}
               </button>
               <button type="button" className="btn btn-sm btn-primary" disabled={busyLearn || busySim} onClick={onLearnApply}>
                 <Zap size={11} className={busyLearn ? 'spin' : ''} />

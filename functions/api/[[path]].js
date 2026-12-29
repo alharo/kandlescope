@@ -13,6 +13,16 @@ import {
   getDefaultSettingsPayload,
   applyConfigPatch,
 } from '../../server/engine/settings.mjs';
+import {
+  checkStrategyAccess,
+  checkWalkForwardAccess,
+  createNoncePayload,
+  formatPublicWalletState,
+  refreshWalletSessionIfStale,
+  resolveGateConfig,
+  todayUtcKey,
+  verifyWalletSignatureAndBalance,
+} from '../../server/services/walletGate.mjs';
 
 const FEE_RATE = 0.001; // 0.10% taker fee
 const SLIPPAGE_RATE = 0.0003; // 0.03% slippage
@@ -817,6 +827,47 @@ async function saveAuth(store, sid, auth) {
   await store.put(`sess:${sid}:auth`, auth);
 }
 
+async function loadWalletSession(store, sid) {
+  const raw = await store.get(`sess:${sid}:wallet`);
+  return raw?.address ? raw : null;
+}
+
+async function saveWalletSession(store, sid, session) {
+  if (!session) {
+    await store.delete(`sess:${sid}:wallet`);
+  } else {
+    await store.put(`sess:${sid}:wallet`, session);
+  }
+}
+
+async function getWalkForwardRunsToday(store, sid) {
+  const raw = await store.get(`sess:${sid}:wf_usage:${todayUtcKey()}`);
+  return Number(raw?.count || 0);
+}
+
+async function incrementWalkForwardRunsToday(store, sid) {
+  const key = `sess:${sid}:wf_usage:${todayUtcKey()}`;
+  const current = await getWalkForwardRunsToday(store, sid);
+  const next = current + 1;
+  await store.put(key, { count: next, updatedAt: Date.now() });
+  return next;
+}
+
+async function resolveWalletState(store, sid, env, forceRefresh = false) {
+  const config = resolveGateConfig(env);
+  const existing = await loadWalletSession(store, sid);
+  const { session, refreshed } = await refreshWalletSessionIfStale(existing, config, forceRefresh);
+  if (refreshed) {
+    await saveWalletSession(store, sid, session);
+  }
+  const runsToday = await getWalkForwardRunsToday(store, sid);
+  return {
+    config,
+    session,
+    wallet: formatPublicWalletState(session, config, runsToday),
+  };
+}
+
 export async function onRequest(context) {
   const { request, env } = context;
   if (request.method === 'OPTIONS') {
@@ -962,6 +1013,13 @@ export async function onRequest(context) {
 
     if (pathname === '/api/paper/config' && request.method === 'POST') {
       const body = await readJsonBody(request);
+      if (body.activeStrategy) {
+        const { wallet } = await resolveWalletState(store, sid, env, false);
+        const gate = checkStrategyAccess(body.activeStrategy, wallet);
+        if (!gate.ok) {
+          return jsonResponse(gate.status, { ...gate, wallet }, resOpts);
+        }
+      }
       const state = await loadState(store, sid, auth);
       const { changedKeys } = applyConfigPatch(state, body);
       if (changedKeys.length > 0) {
@@ -996,14 +1054,67 @@ export async function onRequest(context) {
     }
 
     if (pathname === '/api/learn/simulate' && request.method === 'POST') {
+      const { wallet } = await resolveWalletState(store, sid, env, false);
+      const gate = checkWalkForwardAccess(wallet);
+      if (!gate.ok) {
+        return jsonResponse(gate.status, { ...gate, wallet }, resOpts);
+      }
       const body = await readJsonBody(request);
       const rounds = Math.max(6, Math.min(36, Number(body.rounds || 18)));
       const state = await loadState(store, sid, auth);
       const result = await runWalkForwardSimulation(sid, state, rounds);
       if (result.ok) {
         await saveState(store, sid, auth, state);
+        await incrementWalkForwardRunsToday(store, sid);
       }
-      return jsonResponse(result.ok ? 200 : 400, result, resOpts);
+      const { wallet: nextWallet } = await resolveWalletState(store, sid, env, false);
+      return jsonResponse(result.ok ? 200 : 400, { ...result, wallet: nextWallet }, resOpts);
+    }
+
+    // === Wallet Connect & $KANDLE Token Gating ===
+    if (pathname === '/api/wallet/status' && request.method === 'GET') {
+      const forceRefresh = url.searchParams.get('refresh') === '1';
+      const { wallet } = await resolveWalletState(store, sid, env, forceRefresh);
+      return jsonResponse(200, wallet, resOpts);
+    }
+
+    if (pathname === '/api/wallet/nonce' && request.method === 'POST') {
+      const config = resolveGateConfig(env);
+      const payload = createNoncePayload(sid, config);
+      await store.put(`sess:${sid}:wallet_nonce`, payload);
+      return jsonResponse(200, { ok: true, ...payload }, resOpts);
+    }
+
+    if (pathname === '/api/wallet/verify' && request.method === 'POST') {
+      const config = resolveGateConfig(env);
+      const body = await readJsonBody(request);
+      const nonceRecord = await store.get(`sess:${sid}:wallet_nonce`);
+      await store.delete(`sess:${sid}:wallet_nonce`);
+
+      const result = await verifyWalletSignatureAndBalance({
+        address: body.address,
+        message: body.message,
+        signature: body.signature,
+        nonceRecord,
+        sessionId: sid,
+        config,
+      });
+
+      if (!result.ok) {
+        return jsonResponse(result.status || 400, result, resOpts);
+      }
+
+      await saveWalletSession(store, sid, result.session);
+      const runsToday = await getWalkForwardRunsToday(store, sid);
+      const wallet = formatPublicWalletState(result.session, config, runsToday);
+      return jsonResponse(200, { ok: true, wallet }, resOpts);
+    }
+
+    if (pathname === '/api/wallet/disconnect' && request.method === 'POST') {
+      await saveWalletSession(store, sid, null);
+      await store.delete(`sess:${sid}:wallet_nonce`);
+      const { wallet } = await resolveWalletState(store, sid, env, false);
+      return jsonResponse(200, { ok: true, wallet }, resOpts);
     }
 
     // === Google Sign-In ===
