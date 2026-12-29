@@ -23,6 +23,14 @@ import {
   todayUtcKey,
   verifyWalletSignatureAndBalance,
 } from '../../server/services/walletGate.mjs';
+import {
+  applyAlertConfigPatch,
+  checkQuantAlertAccess,
+  defaultAlertConfig,
+  dispatchAlertNotification,
+  formatPublicAlertConfig,
+  normalizeAlertConfig,
+} from '../../server/services/alertWebhook.mjs';
 
 const FEE_RATE = 0.001; // 0.10% taker fee
 const SLIPPAGE_RATE = 0.0003; // 0.03% slippage
@@ -868,6 +876,28 @@ async function resolveWalletState(store, sid, env, forceRefresh = false) {
   };
 }
 
+async function maybeDispatchTradeAlert(store, sid, env, event) {
+  try {
+    const raw = await store.get(`sess:${sid}:alerts`);
+    const cfg = normalizeAlertConfig(raw);
+    if (!cfg.enabled) return;
+    if (event.kind === 'OPEN' && !cfg.notifyOnOpen) return;
+    if (event.kind === 'CLOSE' && !cfg.notifyOnClose) return;
+    if (event.kind === 'OPEN' && event.conviction != null && event.conviction < cfg.minConviction) {
+      return;
+    }
+    const { wallet } = await resolveWalletState(store, sid, env, false);
+    if (!wallet.entitlements.webhookAlertsEnabled) return;
+    const res = await dispatchAlertNotification(cfg, event);
+    cfg.lastSentAt = Date.now();
+    cfg.lastStatus = res.ok ? res.status : res.error;
+    if (res.ok) cfg.sentCount = (cfg.sentCount || 0) + 1;
+    await store.put(`sess:${sid}:alerts`, cfg);
+  } catch {
+    // Non-blocking: never fail trading operations due to webhook delivery errors
+  }
+}
+
 export async function onRequest(context) {
   const { request, env } = context;
   if (request.method === 'OPTIONS') {
@@ -992,6 +1022,19 @@ export async function onRequest(context) {
       ev.verdictReason = `Manual ${chosenSide} order on ${coin.name}.`;
       const result = await openPositionFromEval(state, coin, ev, 'MANUAL');
       await saveState(store, sid, auth, state);
+      if (result.ok && result.position) {
+        await maybeDispatchTradeAlert(store, sid, env, {
+          kind: 'OPEN',
+          side: result.position.side,
+          ticker: result.position.ticker,
+          strategy: state.activeStrategy,
+          price: result.position.entryPrice,
+          conviction: ev.conviction,
+          stopLoss: result.position.stopLoss,
+          takeProfit: result.position.takeProfit,
+          reason: ev.verdictReason,
+        });
+      }
       return jsonResponse(result.ok ? 200 : 400, { ...result, state: getPublicState(state) }, resOpts);
     }
 
@@ -1000,6 +1043,17 @@ export async function onRequest(context) {
       const state = await loadState(store, sid, auth);
       const result = await closePosition(state, body.positionId, null, 'MANUAL_CLOSE');
       await saveState(store, sid, auth, state);
+      if (result.ok && result.trade) {
+        await maybeDispatchTradeAlert(store, sid, env, {
+          kind: 'CLOSE',
+          side: result.trade.side,
+          ticker: result.trade.ticker,
+          strategy: result.trade.strategy,
+          price: result.trade.exitPrice,
+          pnl: result.trade.pnl,
+          exitReason: result.trade.exitReason,
+        });
+      }
       return jsonResponse(result.ok ? 200 : 400, { ...result, state: getPublicState(state) }, resOpts);
     }
 
@@ -1116,6 +1170,60 @@ export async function onRequest(context) {
       await store.delete(`sess:${sid}:wallet_nonce`);
       const { wallet } = await resolveWalletState(store, sid, env, false);
       return jsonResponse(200, { ok: true, wallet }, resOpts);
+    }
+
+    // === QUANT Signal Alert Webhooks ===
+    if (pathname === '/api/alerts/config' && request.method === 'GET') {
+      const { wallet } = await resolveWalletState(store, sid, env, false);
+      const raw = (await store.get(`sess:${sid}:alerts`)) || defaultAlertConfig();
+      return jsonResponse(200, formatPublicAlertConfig(raw, wallet), resOpts);
+    }
+
+    if (pathname === '/api/alerts/config' && request.method === 'POST') {
+      const { wallet } = await resolveWalletState(store, sid, env, false);
+      const gate = checkQuantAlertAccess(wallet);
+      if (!gate.ok) {
+        return jsonResponse(gate.status, { ...gate, wallet }, resOpts);
+      }
+      const body = await readJsonBody(request);
+      const existing = (await store.get(`sess:${sid}:alerts`)) || defaultAlertConfig();
+      const updated = applyAlertConfigPatch(existing, body);
+      if (!updated.ok) {
+        return jsonResponse(400, { ok: false, error: updated.error, wallet }, resOpts);
+      }
+      await store.put(`sess:${sid}:alerts`, updated.config);
+      return jsonResponse(
+        200,
+        { ok: true, alerts: formatPublicAlertConfig(updated.config, wallet), wallet },
+        resOpts
+      );
+    }
+
+    if (pathname === '/api/alerts/test' && request.method === 'POST') {
+      const { wallet } = await resolveWalletState(store, sid, env, false);
+      const gate = checkQuantAlertAccess(wallet);
+      if (!gate.ok) {
+        return jsonResponse(gate.status, { ...gate, wallet }, resOpts);
+      }
+      const existing = normalizeAlertConfig((await store.get(`sess:${sid}:alerts`)) || defaultAlertConfig());
+      const res = await dispatchAlertNotification(existing, {
+        kind: 'TEST',
+        side: 'LONG',
+        ticker: 'BINANCE:BTCUSDT',
+        strategy: 'Adaptive Meta-Agent',
+        price: 94250,
+        conviction: 84,
+        reason: 'Test signal triggered from KandleScope QUANT Alerts panel.',
+      });
+      existing.lastSentAt = Date.now();
+      existing.lastStatus = res.ok ? res.status : res.error;
+      if (res.ok) existing.sentCount = (existing.sentCount || 0) + 1;
+      await store.put(`sess:${sid}:alerts`, existing);
+      return jsonResponse(
+        res.ok ? 200 : 400,
+        { ...res, alerts: formatPublicAlertConfig(existing, wallet), wallet },
+        resOpts
+      );
     }
 
     // === Google Sign-In ===

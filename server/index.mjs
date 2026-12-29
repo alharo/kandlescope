@@ -6,6 +6,8 @@ import { paperTrader } from './engine/paperTrader.mjs';
 import { authStore } from './services/auth.mjs';
 import { walletStore } from './services/walletStore.mjs';
 import { checkStrategyAccess, checkWalkForwardAccess } from './services/walletGate.mjs';
+import { alertStore } from './services/alertStore.mjs';
+import { checkQuantAlertAccess } from './services/alertWebhook.mjs';
 
 const PORT = Number(process.env.PORT || 3001);
 
@@ -194,6 +196,33 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/wallet/disconnect' && req.method === 'POST') {
       const wallet = walletStore.disconnect();
       return sendJson(res, 200, { ok: true, wallet });
+    }
+
+    // === QUANT Signal Alert Webhooks ===
+    if (pathname === '/api/alerts/config' && req.method === 'GET') {
+      const wallet = await walletStore.getStatus(false);
+      return sendJson(res, 200, alertStore.getPublic(wallet));
+    }
+
+    if (pathname === '/api/alerts/config' && req.method === 'POST') {
+      const wallet = await walletStore.getStatus(false);
+      const gate = checkQuantAlertAccess(wallet);
+      if (!gate.ok) {
+        return sendJson(res, gate.status, { ...gate, wallet });
+      }
+      const body = await readBody(req);
+      const result = alertStore.update(body, wallet);
+      return sendJson(res, result.ok ? 200 : 400, { ...result, wallet });
+    }
+
+    if (pathname === '/api/alerts/test' && req.method === 'POST') {
+      const wallet = await walletStore.getStatus(false);
+      const gate = checkQuantAlertAccess(wallet);
+      if (!gate.ok) {
+        return sendJson(res, gate.status, { ...gate, wallet });
+      }
+      const result = await alertStore.sendTest(wallet);
+      return sendJson(res, result.ok ? 200 : 400, { ...result, wallet });
     }
 
     // === Google Sign-In ===

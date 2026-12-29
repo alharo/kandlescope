@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, Brain, Radar, Wallet } from 'lucide-react';
+import { AlertTriangle, Brain, Coins, Radar, Wallet } from 'lucide-react';
 import { HeaderBar } from './components/HeaderBar';
 import { LiveAgentAnimation } from './components/LiveAgentAnimation';
 import { LivePositionStage } from './components/LivePositionStage';
@@ -10,9 +10,10 @@ import { WalletModal } from './components/WalletModal';
 import { SettingsModal } from './components/SettingsModal';
 import { PaperPortfolio } from './components/PaperPortfolio';
 import { LearningLab } from './components/LearningLab';
+import { TokenTransparencyTab } from './components/TokenTransparencyTab';
 import { AuthState, PaperState, ScreenerCoin, ScreenerResponse, StrategyId, WalletState } from './types/trading';
 
-type TabKey = 'screener' | 'portfolio' | 'learning';
+type TabKey = 'screener' | 'portfolio' | 'learning' | 'token';
 
 export default function App() {
   const [tab, setTab] = useState<TabKey>('screener');
@@ -377,6 +378,15 @@ export default function App() {
               >
                 <Brain size={13} /> Learning Lab (Gen #{state?.generations?.[0]?.generation ?? 0})
               </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'token'}
+                className={`tab-btn ${tab === 'token' ? 'active' : ''}`}
+                onClick={() => setTab('token')}
+              >
+                <Coins size={13} /> $KANDLE &amp; Alerts
+              </button>
             </div>
 
             <span style={{ fontSize: 10.5, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
@@ -415,6 +425,14 @@ export default function App() {
               onClosePosition={handleClosePosition}
               onOpenSettings={() => setSettingsOpen(true)}
               onOpenWallet={() => openWalletGate()}
+            />
+          )}
+
+          {tab === 'token' && (
+            <TokenTransparencyTab
+              wallet={wallet}
+              onOpenWallet={(msg) => openWalletGate(msg)}
+              onNotify={notify}
             />
           )}
         </section>
