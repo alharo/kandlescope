@@ -37,8 +37,16 @@ export default function App() {
   const [quickStartDismissed, setQuickStartDismissed] = useState<boolean>(
     () => localStorage.getItem('ks_quickstart_dismissed') === '1'
   );
+  const [lbAutoPublish, setLbAutoPublish] = useState<boolean>(
+    () => localStorage.getItem('ks_lb_auto_publish') === '1'
+  );
+  const [lbAutoRefresh, setLbAutoRefresh] = useState<boolean>(
+    () => localStorage.getItem('ks_lb_auto_refresh') !== '0'
+  );
   const lastAlertedEventRef = useRef<string | null>(null);
   const lastAlertedSignalsRef = useRef<Set<string>>(new Set());
+  const lastAutoPubSigRef = useRef<string>('');
+  const lastAutoPubAtRef = useRef<number>(0);
 
   const [query, setQuery] = useState<ScreenerQuery>({
     search: '',
@@ -336,6 +344,31 @@ export default function App() {
       }
     }
   }, [alertsEnabled, state]);
+
+  // Auto-Publish / Update Leaderboard Score in background for PRO & QUANT users
+  useEffect(() => {
+    const isProOrQuant = wallet
+      ? wallet.gateMode === 'off' || wallet.tier === 'pro' || wallet.tier === 'quant'
+      : false;
+    if (!isProOrQuant || !lbAutoPublish || !state) return;
+
+    const sig = `${state.equity.toFixed(2)}|${state.closedTrades.length}|${state.activeStrategy}|${state.generations?.[0]?.generation ?? 0}|${wallet?.tier || 'free'}`;
+    if (sig === lastAutoPubSigRef.current) return;
+
+    const now = Date.now();
+    if (now - lastAutoPubAtRef.current < 15000) return;
+
+    lastAutoPubSigRef.current = sig;
+    lastAutoPubAtRef.current = now;
+    const savedAlias = localStorage.getItem('ks_lb_alias') || '';
+    fetch('/api/leaderboard/publish', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ displayName: savedAlias }),
+    }).catch(() => {
+      // ignore transient background publish errors
+    });
+  }, [lbAutoPublish, state, wallet]);
 
   const dismissQuickStart = () => {
     setQuickStartDismissed(true);
@@ -643,7 +676,29 @@ export default function App() {
             <LeaderboardPanel
               state={state}
               wallet={wallet}
-              onOpenWallet={() => openWalletGate()}
+              autoPublish={lbAutoPublish}
+              autoRefresh={lbAutoRefresh}
+              onToggleAutoPublish={() => {
+                setLbAutoPublish((prev) => {
+                  const next = !prev;
+                  localStorage.setItem('ks_lb_auto_publish', next ? '1' : '0');
+                  notify(
+                    next
+                      ? 'Auto-Publish ON — your leaderboard score will sync automatically.'
+                      : 'Auto-Publish OFF.'
+                  );
+                  return next;
+                });
+              }}
+              onToggleAutoRefresh={() => {
+                setLbAutoRefresh((prev) => {
+                  const next = !prev;
+                  localStorage.setItem('ks_lb_auto_refresh', next ? '1' : '0');
+                  notify(next ? 'Leaderboard Auto-Refresh ON.' : 'Leaderboard Auto-Refresh paused.');
+                  return next;
+                });
+              }}
+              onOpenWallet={(msg) => openWalletGate(msg)}
               onNotify={notify}
             />
           )}

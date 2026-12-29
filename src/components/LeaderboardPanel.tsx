@@ -1,40 +1,69 @@
-import { useEffect, useState } from 'react';
-import { Award, Crown, RefreshCw, Share2, Trash2, Trophy, Upload } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { Award, Crown, Lock, Radio, RefreshCw, Share2, Trash2, Trophy, Upload, Zap } from 'lucide-react';
 import { LeaderboardEntry, PaperState, WalletState } from '../types/trading';
-import { fmtPct, fmtStrategyShort, fmtUsd } from '../utils/format';
+import { fmtPct, fmtStrategyShort, fmtTime, fmtUsd } from '../utils/format';
 import { sharePortfolioCard } from '../utils/shareCard';
 
 interface LeaderboardPanelProps {
   state: PaperState;
   wallet: WalletState | null;
-  onOpenWallet: () => void;
+  autoPublish: boolean;
+  autoRefresh: boolean;
+  onToggleAutoPublish: () => void;
+  onToggleAutoRefresh: () => void;
+  onOpenWallet: (msg?: string) => void;
   onNotify: (msg: string) => void;
 }
 
-export function LeaderboardPanel({ state, wallet, onOpenWallet, onNotify }: LeaderboardPanelProps) {
+export function LeaderboardPanel({
+  state,
+  wallet,
+  autoPublish,
+  autoRefresh,
+  onToggleAutoPublish,
+  onToggleAutoRefresh,
+  onOpenWallet,
+  onNotify,
+}: LeaderboardPanelProps) {
   const [entries, setEntries] = useState<LeaderboardEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyPublish, setBusyPublish] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
   const [alias, setAlias] = useState<string>(() => localStorage.getItem('ks_lb_alias') || '');
 
-  const fetchLeaderboard = async () => {
-    setLoading(true);
+  const isProOrQuant = wallet
+    ? wallet.gateMode === 'off' || wallet.tier === 'pro' || wallet.tier === 'quant'
+    : false;
+  const refreshIntervalMs = wallet?.tier === 'quant' ? 10000 : 15000;
+
+  const fetchLeaderboard = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const res = await fetch('/api/leaderboard');
       if (res.ok) {
         const json = await res.json();
         setEntries(json.entries || []);
+        setLastSyncedAt(Date.now());
       }
     } catch {
       // ignore transient error
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    fetchLeaderboard();
-  }, []);
+    fetchLeaderboard(false);
+  }, [fetchLeaderboard]);
+
+  // Auto-Refresh Leaderboard for PRO (15s) & QUANT (10s)
+  useEffect(() => {
+    if (!isProOrQuant || !autoRefresh) return;
+    const id = setInterval(() => {
+      fetchLeaderboard(true);
+    }, refreshIntervalMs);
+    return () => clearInterval(id);
+  }, [isProOrQuant, autoRefresh, refreshIntervalMs, fetchLeaderboard]);
 
   const selfEntry = entries.find((e) => e.isSelf);
   const myReturnPct =
@@ -52,6 +81,7 @@ export function LeaderboardPanel({ state, wallet, onOpenWallet, onNotify }: Lead
       const json = await res.json();
       if (json.ok) {
         setEntries(json.entries || []);
+        setLastSyncedAt(Date.now());
         onNotify(`Published to Global Leaderboard (${fmtPct(json.entry.returnPct)})!`);
       } else {
         onNotify(json.error || 'Failed to publish score.');
@@ -75,6 +105,30 @@ export function LeaderboardPanel({ state, wallet, onOpenWallet, onNotify }: Lead
     }
   };
 
+  const handleAutoPublishClick = () => {
+    if (!isProOrQuant) {
+      onOpenWallet(
+        `Auto-Publish Leaderboard Score requires PRO or QUANT tier (hold >= ${(wallet?.proMin ?? 10000).toLocaleString('en-US')} $${wallet?.tokenSymbol || 'KANDLE'}).`
+      );
+      return;
+    }
+    const turningOn = !autoPublish;
+    onToggleAutoPublish();
+    if (turningOn) {
+      handlePublish();
+    }
+  };
+
+  const handleAutoRefreshClick = () => {
+    if (!isProOrQuant) {
+      onOpenWallet(
+        `Auto-Refresh Leaderboard requires PRO or QUANT tier (hold >= ${(wallet?.proMin ?? 10000).toLocaleString('en-US')} $${wallet?.tokenSymbol || 'KANDLE'}).`
+      );
+      return;
+    }
+    onToggleAutoRefresh();
+  };
+
   return (
     <div className="workspace-content" style={{ padding: 10, gap: 10 }}>
       {/* Publish / Sync Bar */}
@@ -83,24 +137,37 @@ export function LeaderboardPanel({ state, wallet, onOpenWallet, onNotify }: Lead
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <Trophy size={16} className="amber" />
             <div>
-              <div style={{ fontWeight: 700, fontSize: 12.5 }}>Global AI Paper Trading Arena</div>
+              <div style={{ fontWeight: 700, fontSize: 12.5, display: 'flex', alignItems: 'center', gap: 6 }}>
+                Global AI Paper Trading Arena
+                {isProOrQuant && autoRefresh && (
+                  <span className="badge badge-bull" style={{ fontSize: 9.5 }}>
+                    <Radio size={9} /> LIVE · {refreshIntervalMs / 1000}s
+                  </span>
+                )}
+              </div>
               <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
-                Server-verified $100K paper equity · Connect wallet for{' '}
-                <button
-                  type="button"
-                  onClick={onOpenWallet}
-                  style={{
-                    background: 'none',
-                    border: 'none',
-                    padding: 0,
-                    color: 'var(--cyan)',
-                    cursor: 'pointer',
-                    fontWeight: 600,
-                    fontSize: 10.5,
-                  }}
-                >
-                  PRO / QUANT $KANDLE badge
-                </button>
+                Server-verified $100K paper equity
+                {lastSyncedAt ? ` · Synced ${fmtTime(lastSyncedAt)}` : ''}
+                {!isProOrQuant && (
+                  <>
+                    {' · '}
+                    <button
+                      type="button"
+                      onClick={() => onOpenWallet()}
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        padding: 0,
+                        color: 'var(--cyan)',
+                        cursor: 'pointer',
+                        fontWeight: 600,
+                        fontSize: 10.5,
+                      }}
+                    >
+                      Unlock PRO / QUANT Auto-Sync
+                    </button>
+                  </>
+                )}
               </div>
             </div>
           </div>
@@ -113,15 +180,44 @@ export function LeaderboardPanel({ state, wallet, onOpenWallet, onNotify }: Lead
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
           <input
             className="input"
-            style={{ width: 148 }}
+            style={{ width: 140 }}
             maxLength={24}
             placeholder="Display name / alias"
             value={alias}
-            onChange={(e) => setAlias(e.target.value)}
+            onChange={(e) => {
+              setAlias(e.target.value);
+              if (e.target.value.trim()) localStorage.setItem('ks_lb_alias', e.target.value.trim());
+            }}
           />
           <button type="button" className="btn btn-primary" disabled={busyPublish} onClick={handlePublish}>
             <Upload size={11} />
             {selfEntry ? 'Update Score' : 'Publish Score'}
+          </button>
+          <button
+            type="button"
+            className={`toggle-btn ${isProOrQuant && autoPublish ? 'active' : ''}`}
+            onClick={handleAutoPublishClick}
+            title={
+              isProOrQuant
+                ? 'Automatically publish & update your leaderboard score whenever your equity or trades change'
+                : 'PRO / QUANT feature — auto-publishes your score in the background'
+            }
+          >
+            {isProOrQuant ? <Zap size={11} /> : <Lock size={10} />}
+            Auto-Publish: {isProOrQuant && autoPublish ? 'ON' : isProOrQuant ? 'OFF' : 'PRO'}
+          </button>
+          <button
+            type="button"
+            className={`toggle-btn ${isProOrQuant && autoRefresh ? 'active-amber' : ''}`}
+            onClick={handleAutoRefreshClick}
+            title={
+              isProOrQuant
+                ? `Automatically refresh rankings every ${refreshIntervalMs / 1000}s`
+                : 'PRO / QUANT feature — live auto-refreshing leaderboard rankings'
+            }
+          >
+            {isProOrQuant ? <Radio size={11} /> : <Lock size={10} />}
+            Auto-Refresh: {isProOrQuant && autoRefresh ? `${refreshIntervalMs / 1000}s` : isProOrQuant ? 'OFF' : 'PRO'}
           </button>
           <button
             type="button"
@@ -157,7 +253,7 @@ export function LeaderboardPanel({ state, wallet, onOpenWallet, onNotify }: Lead
             type="button"
             className="btn btn-icon"
             disabled={loading}
-            onClick={fetchLeaderboard}
+            onClick={() => fetchLeaderboard(false)}
             title="Refresh leaderboard"
             aria-label="Refresh leaderboard"
           >
