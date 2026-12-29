@@ -41,10 +41,14 @@ const FEE_RATE = 0.001; // 0.10% taker fee
 const SLIPPAGE_RATE = 0.0003; // 0.03% slippage
 const INITIAL_BALANCE = 100000;
 const KV_TTL_SECONDS = 2592000; // 30 days
+const KV_CHECKPOINT_INTERVAL_MS = 300000; // 5 min checkpoint for routine scan ticks
+const KV_LIMIT_COOLDOWN_MS = 600000; // 10 min cooldown after KV daily put() limit error
 const SESSION_RE = /^[a-zA-Z0-9_-]{8,64}$/;
 
-// In-isolate fallbacks when KV isn't bound and lock map to prevent double-ticks
+// In-isolate fallbacks when KV isn't bound or daily KV write quota is exceeded
 const memoryStore = new Map();
+const memoryUpdatedAt = new Map();
+let kvWriteLimitedUntil = 0;
 const tickLocks = new Map();
 const lastCoinsBySession = new Map();
 
@@ -116,29 +120,88 @@ async function readJsonBody(request) {
   }
 }
 
+function isKvLimitError(err) {
+  const msg = String(err?.message || err || '').toLowerCase();
+  return msg.includes('limit') || msg.includes('quota') || msg.includes('429') || msg.includes('exceeded');
+}
+
 function createStorage(env) {
   const kv = env?.KANDLESCOPE_KV || null;
   return {
     kvBound: Boolean(kv),
-    async get(key) {
-      if (kv) {
-        return await kv.get(key, { type: 'json' });
-      }
-      const raw = memoryStore.get(key);
-      return raw ? JSON.parse(raw) : null;
+    isWriteLimited() {
+      return Date.now() < kvWriteLimitedUntil;
     },
-    async put(key, value) {
+    async get(key) {
+      const now = Date.now();
+      const cached = memoryStore.get(key);
+      const cachedAt = memoryUpdatedAt.get(key) || 0;
+      const isGlobal = key.startsWith('global:');
+      const cacheTtl = isGlobal ? 5000 : KV_CHECKPOINT_INTERVAL_MS;
+
+      if (cached !== undefined && (!kv || now < kvWriteLimitedUntil || now - cachedAt < cacheTtl)) {
+        try {
+          return JSON.parse(cached);
+        } catch {
+          return null;
+        }
+      }
       if (kv) {
-        await kv.put(key, JSON.stringify(value), { expirationTtl: KV_TTL_SECONDS });
-      } else {
-        memoryStore.set(key, JSON.stringify(value));
+        try {
+          const val = await kv.get(key, { type: 'json' });
+          if (val !== null && val !== undefined) {
+            memoryStore.set(key, JSON.stringify(val));
+            memoryUpdatedAt.set(key, now);
+          }
+          return val;
+        } catch (err) {
+          console.warn('[KV get fallback]', key, err?.message || err);
+          if (cached !== undefined) {
+            try {
+              return JSON.parse(cached);
+            } catch {
+              return null;
+            }
+          }
+          return null;
+        }
+      }
+      return cached ? JSON.parse(cached) : null;
+    },
+    async put(key, value, { memoryOnly = false } = {}) {
+      const serialized = JSON.stringify(value);
+      const now = Date.now();
+      memoryStore.set(key, serialized);
+      memoryUpdatedAt.set(key, now);
+
+      if (memoryOnly || !kv || now < kvWriteLimitedUntil) {
+        return { persisted: false, limited: now < kvWriteLimitedUntil };
+      }
+      try {
+        await kv.put(key, serialized, { expirationTtl: KV_TTL_SECONDS });
+        return { persisted: true, limited: false };
+      } catch (err) {
+        if (isKvLimitError(err)) {
+          kvWriteLimitedUntil = now + KV_LIMIT_COOLDOWN_MS;
+          console.warn('[KV put limit exceeded — using in-memory fallback for 10m]', key);
+          return { persisted: false, limited: true };
+        }
+        console.warn('[KV put error — using in-memory fallback]', key, err?.message || err);
+        return { persisted: false, limited: false };
       }
     },
     async delete(key) {
-      if (kv) {
-        await kv.delete(key);
-      } else {
-        memoryStore.delete(key);
+      memoryStore.delete(key);
+      memoryUpdatedAt.delete(key);
+      if (kv && Date.now() >= kvWriteLimitedUntil) {
+        try {
+          await kv.delete(key);
+        } catch (err) {
+          if (isKvLimitError(err)) {
+            kvWriteLimitedUntil = Date.now() + KV_LIMIT_COOLDOWN_MS;
+          }
+          console.warn('[KV delete fallback]', key, err?.message || err);
+        }
       }
     },
   };
@@ -832,8 +895,11 @@ async function loadState(store, sid, auth) {
   return normalizeState(raw);
 }
 
-async function saveState(store, sid, auth, state) {
-  await store.put(stateKey(sid, auth), state);
+async function saveState(store, sid, auth, state, opts = {}) {
+  if (!opts.memoryOnly) {
+    state._lastKvSaveAt = Date.now();
+  }
+  return await store.put(stateKey(sid, auth), state, opts);
 }
 
 async function saveAuth(store, sid, auth) {
@@ -971,6 +1037,9 @@ export async function onRequest(context) {
       return jsonResponse(200, { ...scanRes, coins: enriched }, resOpts);
     }
 
+    const tickMaterialSig = (st) =>
+      `${st.openPositions.length}|${st.closedTrades.length}|${st.generations.length}|${st.openPositions.filter((p) => p.trailingArmed).length}|${st.activeStrategy}`;
+
     if (pathname === '/api/state' && request.method === 'GET') {
       const { state } = await loadEntitledState();
       const interval = state.tickIntervalMs || 8000;
@@ -979,9 +1048,12 @@ export async function onRequest(context) {
         (!state.lastTickAt || Date.now() - state.lastTickAt >= interval);
 
       if (shouldAutoTick) {
+        const beforeSig = tickMaterialSig(state);
         const ticked = await runTick(sid, state, auth, false);
         if (ticked) {
-          await saveState(store, sid, auth, state);
+          const materialChange = tickMaterialSig(state) !== beforeSig;
+          const checkpointDue = Date.now() - (state._lastKvSaveAt || 0) >= KV_CHECKPOINT_INTERVAL_MS;
+          await saveState(store, sid, auth, state, { memoryOnly: !materialChange && !checkpointDue });
         }
       }
       return jsonResponse(200, getPublicState(state), resOpts);
@@ -989,9 +1061,12 @@ export async function onRequest(context) {
 
     if (pathname === '/api/tick' && request.method === 'POST') {
       const { state } = await loadEntitledState();
+      const beforeSig = tickMaterialSig(state);
       const ticked = await runTick(sid, state, auth, true);
       if (ticked) {
-        await saveState(store, sid, auth, state);
+        const materialChange = tickMaterialSig(state) !== beforeSig;
+        const checkpointDue = Date.now() - (state._lastKvSaveAt || 0) >= KV_CHECKPOINT_INTERVAL_MS;
+        await saveState(store, sid, auth, state, { memoryOnly: !materialChange && !checkpointDue });
       }
       return jsonResponse(200, { ok: true, state: getPublicState(state) }, resOpts);
     }

@@ -352,11 +352,12 @@ export default function App() {
       : false;
     if (!isProOrQuant || !lbAutoPublish || !state) return;
 
-    const sig = `${state.equity.toFixed(2)}|${state.closedTrades.length}|${state.activeStrategy}|${state.generations?.[0]?.generation ?? 0}|${wallet?.tier || 'free'}`;
+    const equityBucket = Math.round(state.equity / 25);
+    const sig = `${equityBucket}|${state.closedTrades.length}|${state.activeStrategy}|${state.generations?.[0]?.generation ?? 0}|${wallet?.tier || 'free'}`;
     if (sig === lastAutoPubSigRef.current) return;
 
     const now = Date.now();
-    if (now - lastAutoPubAtRef.current < 15000) return;
+    if (now - lastAutoPubAtRef.current < 60000) return;
 
     lastAutoPubSigRef.current = sig;
     lastAutoPubAtRef.current = now;
