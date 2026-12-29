@@ -30,12 +30,13 @@ export function LiveAgentAnimation({
   useEffect(() => {
     if (paused || snapshots.length <= 1) return;
     const id = setInterval(() => {
-      setSelectedIdx((i) => (i + 1) % Math.min(snapshots.length, 6));
+      setSelectedIdx((i) => (i + 1) % snapshots.length);
     }, 4200);
     return () => clearInterval(id);
   }, [paused, snapshots.length]);
 
-  const active = snapshots[Math.min(selectedIdx, Math.max(0, snapshots.length - 1))];
+  const activeIdx = Math.min(selectedIdx, Math.max(0, snapshots.length - 1));
+  const active = snapshots[activeIdx];
   const packetColor = getVerdictColor(active);
   const bullPct = active
     ? Math.round((active.debate.bullScore / Math.max(1, active.debate.bullScore + active.debate.bearScore)) * 100)
@@ -104,9 +105,9 @@ export function LiveAgentAnimation({
             <path d="M 132 62 C 164 62, 164 101, 196 101" fill="none" stroke="rgba(167,139,250,0.35)" strokeWidth="1.5" className="flow-dash" />
 
             <path d="M 332 23 C 364 23, 364 62, 396 62" fill="none" stroke="url(#edgeGrad)" strokeWidth="1.6" className="flow-dash" />
+            <path d="M 332 49 C 364 49, 364 62, 396 62" fill="none" stroke="url(#edgeGrad)" strokeWidth="1.6" className="flow-dash" />
+            <path d="M 332 75 C 364 75, 364 62, 396 62" fill="none" stroke="url(#edgeGrad)" strokeWidth="1.6" className="flow-dash" />
             <path d="M 332 101 C 364 101, 364 62, 396 62" fill="none" stroke="url(#edgeGrad)" strokeWidth="1.6" className="flow-dash" />
-            <path d="M 332 49 L 396 62" fill="none" stroke="rgba(6,182,212,0.32)" strokeWidth="1.2" />
-            <path d="M 332 75 L 396 62" fill="none" stroke="rgba(6,182,212,0.32)" strokeWidth="1.2" />
             <path d="M 528 62 L 568 62" fill="none" stroke={packetColor} strokeWidth="2.1" className="flow-dash" />
             <path d="M 676 62 L 710 62" fill="none" stroke={packetColor} strokeWidth="2.1" className="flow-dash" />
 
@@ -123,11 +124,17 @@ export function LiveAgentAnimation({
             <circle r="3.6" fill="#A78BFA" filter="url(#glowPacket)">
               <animateMotion dur="2.4s" begin="0.2s" repeatCount="indefinite" path="M 132 62 C 164 62, 164 101, 196 101" />
             </circle>
-            <circle r="4.5" fill={packetColor} filter="url(#glowPacket)">
+            <circle r="4.2" fill={packetColor} filter="url(#glowPacket)">
               <animateMotion dur="1.8s" repeatCount="indefinite" path="M 332 23 C 364 23, 364 62, 396 62" />
             </circle>
-            <circle r="4.5" fill={packetColor} filter="url(#glowPacket)">
-              <animateMotion dur="1.9s" begin="0.9s" repeatCount="indefinite" path="M 332 101 C 364 101, 364 62, 396 62" />
+            <circle r="3.8" fill={packetColor} filter="url(#glowPacket)">
+              <animateMotion dur="2.0s" begin="0.45s" repeatCount="indefinite" path="M 332 49 C 364 49, 364 62, 396 62" />
+            </circle>
+            <circle r="3.8" fill={packetColor} filter="url(#glowPacket)">
+              <animateMotion dur="2.1s" begin="1.1s" repeatCount="indefinite" path="M 332 75 C 364 75, 364 62, 396 62" />
+            </circle>
+            <circle r="4.2" fill={packetColor} filter="url(#glowPacket)">
+              <animateMotion dur="1.9s" begin="0.8s" repeatCount="indefinite" path="M 332 101 C 364 101, 364 62, 396 62" />
             </circle>
             <circle r="5" fill={packetColor} filter="url(#glowPacket)">
               <animateMotion dur="1.3s" repeatCount="indefinite" path="M 528 62 L 568 62" />
@@ -238,11 +245,11 @@ export function LiveAgentAnimation({
         {/* Live Ticker Chips */}
         {snapshots.length > 0 && (
           <div className="ticker-chips">
-            {snapshots.slice(0, 6).map((s, idx) => (
+            {snapshots.map((s, idx) => (
               <button
                 key={s.ticker}
                 type="button"
-                className={`ticker-chip ${idx === selectedIdx ? 'active' : ''}`}
+                className={`ticker-chip ${idx === activeIdx ? 'active' : ''}`}
                 onClick={() => {
                   setSelectedIdx(idx);
                   setPaused(true);
