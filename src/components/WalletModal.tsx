@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { getAddress } from 'viem';
+import { createSiweMessage } from 'viem/siwe';
 import {
   Check,
   Coins,
@@ -48,25 +50,28 @@ function shortAddr(addr: string) {
   return `${addr.slice(0, 6)}...${addr.slice(-4)}`;
 }
 
-function buildVerificationMessage(params: {
+function buildSiweVerificationMessage(params: {
   address: string;
   sessionId: string;
   nonce: string;
   issuedAt: string;
+  expirationTime?: string;
   chainId: number;
   tokenSymbol: string;
 }) {
-  return [
-    'KandleScope Wallet Verification',
-    `Address: ${params.address}`,
-    `Chain ID: ${params.chainId}`,
-    `Token: $${params.tokenSymbol}`,
-    `Session: ${params.sessionId}`,
-    `Nonce: ${params.nonce}`,
-    `Issued At: ${params.issuedAt}`,
-    '',
-    'Sign this off-chain message to verify your $KANDLE balance. No gas fee or transaction is triggered.',
-  ].join('\n');
+  const checksummed = getAddress(params.address);
+  return createSiweMessage({
+    domain: window.location.host,
+    address: checksummed,
+    statement: `Sign in to KandleScope to verify your $${params.tokenSymbol} balance. Off-chain signature only (no gas fee).`,
+    uri: window.location.origin,
+    version: '1',
+    chainId: Number(params.chainId),
+    nonce: params.nonce,
+    issuedAt: new Date(params.issuedAt),
+    expirationTime: params.expirationTime ? new Date(params.expirationTime) : undefined,
+    requestId: params.sessionId,
+  });
 }
 
 function tierBadgeClass(tier: WalletTier) {
@@ -183,10 +188,11 @@ export function WalletModal({
     setError(null);
     try {
       const accounts = (await provider.request({ method: 'eth_requestAccounts' })) as string[];
-      const address = accounts?.[0];
-      if (!address) {
+      const rawAddress = accounts?.[0];
+      if (!rawAddress) {
         throw new Error('No wallet account was selected.');
       }
+      const address = getAddress(rawAddress);
 
       await ensureTargetChain(provider);
 
@@ -196,11 +202,12 @@ export function WalletModal({
         throw new Error(nonceJson.error || 'Failed to request verification nonce.');
       }
 
-      const message = buildVerificationMessage({
+      const message = buildSiweVerificationMessage({
         address,
         sessionId: nonceJson.sessionId,
         nonce: nonceJson.nonce,
         issuedAt: nonceJson.issuedAt,
+        expirationTime: nonceJson.expirationTime,
         chainId: nonceJson.chainId,
         tokenSymbol: nonceJson.tokenSymbol,
       });

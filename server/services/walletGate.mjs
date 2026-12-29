@@ -6,6 +6,11 @@ import {
   isAddress,
   verifyMessage,
 } from 'viem';
+import {
+  createSiweMessage,
+  parseSiweMessage,
+  validateSiweMessage,
+} from 'viem/siwe';
 
 export const DEFAULT_KANDLE_CONFIG = {
   gateMode: 'testnet', // 'off' | 'testnet' | 'mainnet'
@@ -125,18 +130,30 @@ export function getEntitlements(tier, gateMode = 'testnet') {
   };
 }
 
-export function buildSignMessage({ address, sessionId, nonce, issuedAt, chainId, tokenSymbol }) {
-  return [
-    'KandleScope Wallet Verification',
-    `Address: ${address}`,
-    `Chain ID: ${chainId}`,
-    `Token: $${tokenSymbol}`,
-    `Session: ${sessionId}`,
-    `Nonce: ${nonce}`,
-    `Issued At: ${issuedAt}`,
-    '',
-    'Sign this off-chain message to verify your $KANDLE balance. No gas fee or transaction is triggered.',
-  ].join('\n');
+export function buildSignMessage({
+  address,
+  domain,
+  uri,
+  sessionId,
+  nonce,
+  issuedAt,
+  expirationTime,
+  chainId,
+  tokenSymbol,
+}) {
+  const checksummed = getAddress(address);
+  return createSiweMessage({
+    domain: domain || 'kandlescope.pages.dev',
+    address: checksummed,
+    statement: `Sign in to KandleScope to verify your $${tokenSymbol} balance. Off-chain signature only (no gas fee).`,
+    uri: uri || `https://${domain || 'kandlescope.pages.dev'}`,
+    version: '1',
+    chainId: Number(chainId),
+    nonce,
+    issuedAt: issuedAt ? new Date(issuedAt) : new Date(),
+    expirationTime: expirationTime ? new Date(expirationTime) : undefined,
+    requestId: sessionId || undefined,
+  });
 }
 
 export function createNoncePayload(sessionId, config) {
@@ -144,11 +161,13 @@ export function createNoncePayload(sessionId, config) {
   const now = Date.now();
   const issuedAt = new Date(now).toISOString();
   const expiresAt = now + config.nonceTtlMs;
+  const expirationTime = new Date(expiresAt).toISOString();
   return {
     nonce,
     sessionId,
     issuedAt,
     expiresAt,
+    expirationTime,
     chainId: config.chainId,
     tokenSymbol: config.tokenSymbol,
   };
@@ -203,13 +222,14 @@ export async function verifyWalletSignatureAndBalance({
   signature,
   nonceRecord,
   sessionId,
+  expectedDomain,
   config,
 }) {
   if (!address || !isAddress(address)) {
     return { ok: false, status: 400, error: 'Invalid Ethereum wallet address.' };
   }
   if (!message || typeof message !== 'string') {
-    return { ok: false, status: 400, error: 'Missing signed verification message.' };
+    return { ok: false, status: 400, error: 'Missing signed EIP-4361 (SIWE) message.' };
   }
   if (!signature || typeof signature !== 'string' || !signature.startsWith('0x')) {
     return { ok: false, status: 400, error: 'Missing wallet signature.' };
@@ -222,15 +242,40 @@ export async function verifyWalletSignatureAndBalance({
   }
 
   const checksummed = getAddress(address);
-  const msgLower = message.toLowerCase();
-  if (!msgLower.includes(`nonce: ${nonceRecord.nonce.toLowerCase()}`)) {
-    return { ok: false, status: 400, error: 'Signed message does not match issued nonce.' };
+
+  let parsed;
+  try {
+    parsed = parseSiweMessage(message);
+  } catch (err) {
+    return { ok: false, status: 400, error: `Invalid EIP-4361 (SIWE) message format: ${err.message}` };
   }
-  if (!msgLower.includes(`address: ${checksummed.toLowerCase()}`)) {
-    return { ok: false, status: 400, error: 'Signed message address mismatch.' };
+
+  const siweValid = validateSiweMessage({
+    message: parsed,
+    address: checksummed,
+    domain: expectedDomain || undefined,
+    nonce: nonceRecord.nonce,
+    time: new Date(),
+  });
+
+  if (!siweValid) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'SIWE message validation failed (domain, address, nonce, or expiration mismatch).',
+    };
   }
-  if (sessionId && !msgLower.includes(`session: ${String(sessionId).toLowerCase()}`)) {
-    return { ok: false, status: 400, error: 'Signed message session mismatch.' };
+
+  if (Number(parsed.chainId) !== Number(config.chainId)) {
+    return {
+      ok: false,
+      status: 400,
+      error: `SIWE chain ID mismatch (expected ${config.chainId}, got ${parsed.chainId}).`,
+    };
+  }
+
+  if (sessionId && parsed.requestId && parsed.requestId !== sessionId) {
+    return { ok: false, status: 400, error: 'SIWE session binding mismatch.' };
   }
 
   let valid = false;
