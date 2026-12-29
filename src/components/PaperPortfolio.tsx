@@ -1,14 +1,17 @@
-import { ShieldAlert, TrendingUp } from 'lucide-react';
-import { PaperState } from '../types/trading';
+import { Share2, ShieldAlert, TrendingUp } from 'lucide-react';
+import { PaperState, WalletState } from '../types/trading';
 import { fmtPct, fmtPrice, fmtStrategyShort, fmtTime, fmtUsd } from '../utils/format';
+import { sharePortfolioCard } from '../utils/shareCard';
 
 interface PaperPortfolioProps {
   state: PaperState;
+  wallet?: WalletState | null;
   onClosePosition: (id: string) => void;
   onTightenStop: (id: string) => void;
+  onNotify?: (msg: string) => void;
 }
 
-export function PaperPortfolio({ state, onClosePosition, onTightenStop }: PaperPortfolioProps) {
+export function PaperPortfolio({ state, wallet, onClosePosition, onTightenStop, onNotify }: PaperPortfolioProps) {
   const curve = state.equityCurve || [];
   const renderEquitySvg = () => {
     const W = 680;
@@ -78,12 +81,33 @@ export function PaperPortfolio({ state, onClosePosition, onTightenStop }: PaperP
               <TrendingUp size={13} className="pos" />
               Live Equity Curve
             </span>
-            <span className="mono" style={{ fontSize: 10.5, color: 'var(--text-secondary)' }}>
-              Start {fmtUsd(state.initialBalance)} · Return{' '}
-              <strong className={state.equity >= state.initialBalance ? 'pos' : 'neg'}>
-                {fmtPct(((state.equity - state.initialBalance) / state.initialBalance) * 100)}
-              </strong>
-            </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span className="mono" style={{ fontSize: 10.5, color: 'var(--text-secondary)' }}>
+                Start {fmtUsd(state.initialBalance)} · Return{' '}
+                <strong className={state.equity >= state.initialBalance ? 'pos' : 'neg'}>
+                  {fmtPct(((state.equity - state.initialBalance) / state.initialBalance) * 100)}
+                </strong>
+              </span>
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                title="Download & copy shareable PnL Card PNG"
+                onClick={async () => {
+                  try {
+                    const mode = await sharePortfolioCard(state, wallet);
+                    onNotify?.(
+                      mode === 'copied'
+                        ? 'Portfolio PnL Card downloaded & copied to clipboard!'
+                        : 'Portfolio PnL Card PNG downloaded!'
+                    );
+                  } catch {
+                    onNotify?.('Failed to generate PnL Card.');
+                  }
+                }}
+              >
+                <Share2 size={11} /> Share PnL
+              </button>
+            </div>
           </div>
           <div style={{ padding: 6 }}>{renderEquitySvg()}</div>
         </div>

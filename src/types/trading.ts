@@ -435,3 +435,19 @@ export interface AlertConfigState {
   lastStatus: string | null;
   sentCount: number;
 }
+
+export interface LeaderboardEntry {
+  id: string;
+  displayName: string;
+  tier: WalletTier;
+  walletShort?: string | null;
+  equity: number;
+  returnPct: number;
+  winRate: number;
+  profitFactor: number;
+  trades: number;
+  activeStrategy: StrategyId;
+  generation: number;
+  updatedAt: number;
+  isSelf?: boolean;
+}

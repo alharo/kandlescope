@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react';
-import { Bot, ShieldCheck, Swords } from 'lucide-react';
+import { Bot, Share2, ShieldCheck, Swords } from 'lucide-react';
 import { AgentEvaluation } from '../types/trading';
 import { fmtPrice, fmtStrategyShort, fmtUsd, toEnglishText } from '../utils/format';
+import { shareSignalCard } from '../utils/shareCard';
 
 interface LiveAgentAnimationProps {
   snapshots: AgentEvaluation[];
   totalScreened: number;
   tickCount: number;
   onSelectCoinTicker: (ticker: string) => void;
+  onNotify?: (msg: string) => void;
 }
 
 function getVerdictColor(ev?: AgentEvaluation): string {
@@ -23,6 +25,7 @@ export function LiveAgentAnimation({
   totalScreened,
   tickCount,
   onSelectCoinTicker,
+  onNotify,
 }: LiveAgentAnimationProps) {
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [paused, setPaused] = useState(false);
@@ -273,9 +276,30 @@ export function LiveAgentAnimation({
                   <Swords size={12} className="cyan" />
                   Debate: {active.name}
                 </span>
-                <button type="button" className="btn btn-sm" onClick={() => onSelectCoinTicker(active.ticker)}>
-                  Open Chart
-                </button>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    title="Download & copy shareable AI Signal Card PNG"
+                    onClick={async () => {
+                      try {
+                        const mode = await shareSignalCard(active);
+                        onNotify?.(
+                          mode === 'copied'
+                            ? `${active.name} Signal Card downloaded & copied to clipboard!`
+                            : `${active.name} Signal Card PNG downloaded!`
+                        );
+                      } catch {
+                        onNotify?.('Failed to generate Signal Card.');
+                      }
+                    }}
+                  >
+                    <Share2 size={11} /> Share Card
+                  </button>
+                  <button type="button" className="btn btn-sm" onClick={() => onSelectCoinTicker(active.ticker)}>
+                    Open Chart
+                  </button>
+                </div>
               </div>
               <div className="tug-track">
                 <div className="tug-bull" style={{ width: `${bullPct}%` }} />

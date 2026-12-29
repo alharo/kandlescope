@@ -1,15 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
-import { ExternalLink, X, TrendingUp, TrendingDown } from 'lucide-react';
+import { ExternalLink, Share2, X, TrendingUp, TrendingDown } from 'lucide-react';
 import { ScreenerCoin } from '../types/trading';
 import { fmtCompactUsd, fmtPct, fmtPrice, fmtRatingLabel, fmtStrategyShort, fmtUsd, toEnglishText } from '../utils/format';
+import { shareSignalCard } from '../utils/shareCard';
 
 interface CoinDetailModalProps {
   coin: ScreenerCoin | null;
   onClose: () => void;
   onPlaceOrder: (coin: ScreenerCoin, side: 'LONG' | 'SHORT', allocationUsd: number) => void;
+  onNotify?: (msg: string) => void;
 }
 
-export function CoinDetailModal({ coin, onClose, onPlaceOrder }: CoinDetailModalProps) {
+export function CoinDetailModal({ coin, onClose, onPlaceOrder, onNotify }: CoinDetailModalProps) {
   const widgetRef = useRef<HTMLDivElement>(null);
   const [allocation, setAllocation] = useState(5000);
 
@@ -82,6 +84,27 @@ export function CoinDetailModal({ coin, onClose, onPlaceOrder }: CoinDetailModal
             </span>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            {ev && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                title="Download & copy shareable AI Signal Card PNG"
+                onClick={async () => {
+                  try {
+                    const mode = await shareSignalCard(ev);
+                    onNotify?.(
+                      mode === 'copied'
+                        ? `${coin.name} Signal Card downloaded & copied to clipboard!`
+                        : `${coin.name} Signal Card PNG downloaded!`
+                    );
+                  } catch {
+                    onNotify?.('Failed to generate Signal Card.');
+                  }
+                }}
+              >
+                <Share2 size={11} /> Share Card
+              </button>
+            )}
             <a
               href={`https://www.tradingview.com/chart/?symbol=${encodeURIComponent(coin.ticker)}`}
               target="_blank"

@@ -1,4 +1,4 @@
-import { Activity, Brain, Play, Pause, RefreshCw, RotateCcw, Radar, SlidersHorizontal, Wallet } from 'lucide-react';
+import { Activity, Bell, BellOff, Brain, Play, Pause, RefreshCw, RotateCcw, Radar, SlidersHorizontal, Wallet } from 'lucide-react';
 import { AuthState, PaperState, StrategyId, WalletState } from '../types/trading';
 import { fmtPct, fmtUsd, fmtStrategyShort } from '../utils/format';
 import { GoogleLogo } from './GoogleAuthModal';
@@ -11,6 +11,8 @@ interface HeaderBarProps {
   totalScreened: number;
   busyTick: boolean;
   busyLearn: boolean;
+  alertsEnabled: boolean;
+  onToggleAlerts: () => void;
   onToggleAutoTrade: () => void;
   onToggleAutoLearn: () => void;
   onChangeStrategy: (s: StrategyId) => void;
@@ -29,6 +31,8 @@ export function HeaderBar({
   totalScreened,
   busyTick,
   busyLearn,
+  alertsEnabled,
+  onToggleAlerts,
   onToggleAutoTrade,
   onToggleAutoLearn,
   onChangeStrategy,
@@ -131,25 +135,39 @@ export function HeaderBar({
             Scan Now
           </button>
 
+          <span className="header-divider" aria-hidden="true" />
+
           <button
             type="button"
-            className="btn"
-            onClick={onOpenSettings}
-            title="Configure Trading AI engine, risk, filters, and strategy weights"
+            className={`btn btn-icon ${alertsEnabled ? 'btn-bull' : ''}`}
+            onClick={onToggleAlerts}
+            title={alertsEnabled ? 'Live Signal Alerts: ON (sound & browser notifications)' : 'Enable Live Signal Alerts (sound & browser notifications)'}
+            aria-label={alertsEnabled ? 'Disable live signal alerts' : 'Enable live signal alerts'}
           >
-            <SlidersHorizontal size={11} />
-            Settings
+            {alertsEnabled ? <Bell size={12} /> : <BellOff size={12} />}
           </button>
 
           <button
             type="button"
-            className="btn"
+            className="btn btn-icon"
+            onClick={onOpenSettings}
+            title="Configure Trading AI engine, risk, filters, and strategy weights"
+            aria-label="Open AI Settings"
+          >
+            <SlidersHorizontal size={12} />
+          </button>
+
+          <button
+            type="button"
+            className="btn btn-icon"
             onClick={onReset}
             title="Reset paper trading portfolio to $100,000"
+            aria-label="Reset paper trading portfolio"
           >
-            <RotateCcw size={11} />
-            Reset
+            <RotateCcw size={12} />
           </button>
+
+          <span className="header-divider" aria-hidden="true" />
 
           <button
             type="button"
@@ -172,7 +190,7 @@ export function HeaderBar({
             <Wallet size={11} />
             {wallet?.connected && wallet.address
               ? `${wallet.tier.toUpperCase()} · ${wallet.address.slice(0, 5)}…${wallet.address.slice(-3)}`
-              : 'Connect Wallet'}
+              : 'Wallet'}
           </button>
 
           {auth?.activeUser ? (
@@ -215,10 +233,10 @@ export function HeaderBar({
               type="button"
               className="btn"
               onClick={onOpenAuth}
-              title="Sign in with Google"
+              title="Sign in with Google to sync your paper portfolio"
             >
               <GoogleLogo size={12} />
-              Sign in with Google
+              Sign In
             </button>
           )}
         </div>
