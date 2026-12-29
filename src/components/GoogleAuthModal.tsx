@@ -24,7 +24,7 @@ declare global {
   }
 }
 
-const GSI_SCRIPT_SRC = 'https://accounts.google.com/gsi/client';
+const GSI_SCRIPT_SRC = 'https://accounts.google.com/gsi/client?hl=en';
 
 export function GoogleLogo({ size = 14 }: { size?: number }) {
   return (
@@ -104,6 +104,7 @@ export function GoogleAuthModal({ open, auth, onClose, onUpdated, onNotify }: Go
         size: 'large',
         shape: 'pill',
         text: 'signin_with',
+        locale: 'en',
         width: 320,
       });
     };
