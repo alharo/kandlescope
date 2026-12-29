@@ -88,7 +88,7 @@ class LocalWalletStore {
     return formatPublicWalletState(session, config, this.getWalkForwardRunsToday());
   }
 
-  async verify({ address, message, signature }) {
+  async verify({ address, message, signature, expectedDomain }) {
     const config = this.getConfig();
     const nonceRecord = this.data.nonceRecord;
     // Consume nonce immediately to prevent replay
@@ -101,6 +101,7 @@ class LocalWalletStore {
       signature,
       nonceRecord,
       sessionId: LOCAL_SESSION_ID,
+      expectedDomain,
       config,
     });
 

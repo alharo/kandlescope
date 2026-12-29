@@ -1097,6 +1097,7 @@ export async function onRequest(context) {
         signature: body.signature,
         nonceRecord,
         sessionId: sid,
+        expectedDomain: url.host,
         config,
       });
 

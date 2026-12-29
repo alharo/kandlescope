@@ -179,7 +179,15 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/wallet/verify' && req.method === 'POST') {
       const body = await readBody(req);
-      const result = await walletStore.verify(body);
+      let expectedDomain = req.headers.host || undefined;
+      if (req.headers.origin) {
+        try {
+          expectedDomain = new URL(req.headers.origin).host;
+        } catch {
+          // keep host fallback
+        }
+      }
+      const result = await walletStore.verify({ ...body, expectedDomain });
       return sendJson(res, result.ok ? 200 : result.status || 400, result);
     }
 
