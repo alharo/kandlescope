@@ -1293,6 +1293,20 @@ export async function onRequest(context) {
     }
 
     // === Global Paper Trading Leaderboard ===
+    const readLeaderboard = async () => {
+      const raw = await store.get('global:leaderboard');
+      if (Array.isArray(raw)) return raw;
+      if (typeof raw === 'string') {
+        try {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) return parsed;
+        } catch {
+          // ignore malformed legacy string
+        }
+      }
+      return [];
+    };
+
     if (pathname === '/api/leaderboard' && request.method === 'GET') {
       const { wallet } = await resolveWalletState(store, sid, env, false);
       const selfId = wallet.connected && wallet.address
@@ -1300,10 +1314,8 @@ export async function onRequest(context) {
         : auth?.activeUser?.id
         ? `u:${auth.activeUser.id}`
         : `s:${sid}`;
-      const raw = (await store.get('global:leaderboard', 'json')) || [];
-      const entries = Array.isArray(raw)
-        ? raw.map((e) => ({ ...e, isSelf: e.id === selfId }))
-        : [];
+      const raw = await readLeaderboard();
+      const entries = raw.map((e) => ({ ...e, isSelf: e.id === selfId }));
       return jsonResponse(200, { ok: true, entries, totalCount: entries.length }, resOpts);
     }
 
@@ -1341,12 +1353,12 @@ export async function onRequest(context) {
         updatedAt: Date.now(),
       };
 
-      const raw = (await store.get('global:leaderboard', 'json')) || [];
-      const list = Array.isArray(raw) ? raw.filter((e) => e.id !== selfId) : [];
+      const raw = await readLeaderboard();
+      const list = raw.filter((e) => e.id !== selfId);
       list.push(entry);
       list.sort((a, b) => b.returnPct - a.returnPct || b.trades - a.trades || b.updatedAt - a.updatedAt);
       const trimmed = list.slice(0, 50);
-      await store.put('global:leaderboard', JSON.stringify(trimmed));
+      await store.put('global:leaderboard', trimmed);
 
       const entries = trimmed.map((e) => ({ ...e, isSelf: e.id === selfId }));
       return jsonResponse(200, { ok: true, entry: { ...entry, isSelf: true }, entries }, resOpts);
@@ -1359,9 +1371,9 @@ export async function onRequest(context) {
         : auth?.activeUser?.id
         ? `u:${auth.activeUser.id}`
         : `s:${sid}`;
-      const raw = (await store.get('global:leaderboard', 'json')) || [];
-      const trimmed = Array.isArray(raw) ? raw.filter((e) => e.id !== selfId) : [];
-      await store.put('global:leaderboard', JSON.stringify(trimmed));
+      const raw = await readLeaderboard();
+      const trimmed = raw.filter((e) => e.id !== selfId);
+      await store.put('global:leaderboard', trimmed);
       const entries = trimmed.map((e) => ({ ...e, isSelf: e.id === selfId }));
       return jsonResponse(200, { ok: true, entries }, resOpts);
     }
