@@ -406,12 +406,18 @@ export function checkStrategyAccess(strategyId, walletState) {
 
 export function enforceStrategyAccess(state, walletState) {
   if (!state || !walletState || walletState.gateMode === 'off') return false;
+  let changed = false;
   const allowed = walletState.entitlements?.allowedStrategies || ['nfi_x8', 'jesse_trend'];
   if (!allowed.includes(state.activeStrategy)) {
     state.activeStrategy = allowed[0] || 'nfi_x8';
-    return true;
+    changed = true;
   }
-  return false;
+  const isProOrQuant = walletState.tier === 'pro' || walletState.tier === 'quant';
+  if (!isProOrQuant && state.autoLearn) {
+    state.autoLearn = false;
+    changed = true;
+  }
+  return changed;
 }
 
 export function checkWalkForwardAccess(walletState) {

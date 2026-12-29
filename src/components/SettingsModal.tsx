@@ -509,10 +509,24 @@ export function SettingsModal({ open, state, wallet, onClose, onOpenWallet, onSa
                   role="switch"
                   aria-checked={draft.autoLearn}
                   className={`switch-row ${draft.autoLearn ? 'on' : ''}`}
-                  onClick={() => updateEngine('autoLearn', !draft.autoLearn)}
+                  onClick={() => {
+                    const learnLocked = gateActive && wallet?.tier !== 'pro' && wallet?.tier !== 'quant';
+                    if (learnLocked && !draft.autoLearn) {
+                      onOpenWallet?.('Auto-Learn requires PRO or QUANT tier ($KANDLE). Connect your wallet to unlock.');
+                      return;
+                    }
+                    updateEngine('autoLearn', !draft.autoLearn);
+                  }}
                 >
                   <div>
-                    <div className="setting-label">Self-Learning Optimizer</div>
+                    <div className="setting-label">
+                      Self-Learning Optimizer
+                      {gateActive && wallet?.tier !== 'pro' && wallet?.tier !== 'quant' && (
+                        <span className="badge badge-amber" style={{ marginLeft: 6, fontSize: 9 }}>
+                          🔒 PRO
+                        </span>
+                      )}
+                    </div>
                     <div className="setting-hint">
                       Automatically re-analyze performance &amp; rebalance weights every {draft.autoLearnEvery} closed trades.
                     </div>

@@ -6,7 +6,7 @@ export const ALLOWED_DIRECTIONS = ['BOTH', 'LONG_ONLY', 'SHORT_ONLY'];
 
 export const DEFAULT_ENGINE_SETTINGS = {
   autoTrade: true,
-  autoLearn: true,
+  autoLearn: false,
   autoLearnEvery: 5,
   activeStrategy: 'nfi_x8',
   tickIntervalMs: 8000,

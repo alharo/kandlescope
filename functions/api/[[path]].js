@@ -1227,11 +1227,19 @@ export async function onRequest(context) {
 
     if (pathname === '/api/paper/config' && request.method === 'POST') {
       const body = await readJsonBody(request);
-      if (body.activeStrategy) {
-        const { wallet } = await resolveWalletState(store, sid, env, false);
-        const gate = checkStrategyAccess(body.activeStrategy, wallet);
-        if (!gate.ok) {
-          return jsonResponse(gate.status, { ...gate, wallet }, resOpts);
+      if (body.activeStrategy || body.autoLearn === true) {
+        const { wallet } = await resolveWalletState(store, sid, env, false, auth);
+        if (body.activeStrategy) {
+          const gate = checkStrategyAccess(body.activeStrategy, wallet);
+          if (!gate.ok) {
+            return jsonResponse(gate.status, { ...gate, wallet }, resOpts);
+          }
+        }
+        if (body.autoLearn === true) {
+          const gate = checkLearnApplyAccess(wallet);
+          if (!gate.ok) {
+            return jsonResponse(gate.status, { ...gate, wallet }, resOpts);
+          }
         }
       }
       const state = await loadState(store, sid, auth);

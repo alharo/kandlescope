@@ -147,11 +147,19 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/paper/config' && req.method === 'POST') {
       const body = await readBody(req);
-      if (body.activeStrategy) {
+      if (body.activeStrategy || body.autoLearn === true) {
         const wallet = await walletStore.getStatus(false);
-        const gate = checkStrategyAccess(body.activeStrategy, wallet);
-        if (!gate.ok) {
-          return sendJson(res, gate.status, { ...gate, wallet });
+        if (body.activeStrategy) {
+          const gate = checkStrategyAccess(body.activeStrategy, wallet);
+          if (!gate.ok) {
+            return sendJson(res, gate.status, { ...gate, wallet });
+          }
+        }
+        if (body.autoLearn === true) {
+          const gate = checkLearnApplyAccess(wallet);
+          if (!gate.ok) {
+            return sendJson(res, gate.status, { ...gate, wallet });
+          }
         }
       }
       const state = paperTrader.updateConfig(body);

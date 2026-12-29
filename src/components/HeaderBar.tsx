@@ -1,4 +1,4 @@
-import { Activity, Bell, BellOff, Brain, Play, Pause, RefreshCw, RotateCcw, Radar, SlidersHorizontal, Wallet } from 'lucide-react';
+import { Activity, Bell, BellOff, Brain, Lock, Play, Pause, RefreshCw, RotateCcw, Radar, SlidersHorizontal, Wallet } from 'lucide-react';
 import { AuthState, PaperState, StrategyId, WalletState } from '../types/trading';
 import { fmtPct, fmtUsd, fmtStrategyShort } from '../utils/format';
 import { GoogleLogo } from './GoogleAuthModal';
@@ -60,6 +60,7 @@ export function HeaderBar({
     'adaptive_meta',
   ];
   const isStratLocked = (id: StrategyId) => gateActive && !allowedStrategies.includes(id);
+  const autoLearnLocked = gateActive && wallet?.tier !== 'pro' && wallet?.tier !== 'quant';
 
   const isTV = screenerSource === 'tradingview';
   const sourceText = isTV
@@ -117,12 +118,16 @@ export function HeaderBar({
 
           <button
             type="button"
-            className={`toggle-btn ${state?.autoLearn ? 'active-amber' : ''}`}
+            className={`toggle-btn ${!autoLearnLocked && state?.autoLearn ? 'active-amber' : ''}`}
             onClick={onToggleAutoLearn}
-            title={`Automatically re-analyze and optimize parameters every ${state?.autoLearnEvery ?? 5} closed trades`}
+            title={
+              autoLearnLocked
+                ? 'PRO / QUANT feature — connect wallet with $KANDLE to unlock Auto-Learn'
+                : `Automatically re-analyze and optimize parameters every ${state?.autoLearnEvery ?? 5} closed trades`
+            }
           >
-            <Brain size={11} />
-            Auto-Learn: {state?.autoLearn ? 'ON' : 'OFF'}
+            {autoLearnLocked ? <Lock size={11} /> : <Brain size={11} />}
+            Auto-Learn: {autoLearnLocked ? 'PRO' : state?.autoLearn ? 'ON' : 'OFF'}
           </button>
 
           <button
