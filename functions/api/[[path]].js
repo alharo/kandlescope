@@ -1227,7 +1227,7 @@ export async function onRequest(context) {
 
     if (pathname === '/api/paper/config' && request.method === 'POST') {
       const body = await readJsonBody(request);
-      if (body.activeStrategy || body.autoLearn === true) {
+      if (body.activeStrategy || body.autoLearn === true || body.strategyWeights) {
         const { wallet } = await resolveWalletState(store, sid, env, false, auth);
         if (body.activeStrategy) {
           const gate = checkStrategyAccess(body.activeStrategy, wallet);
@@ -1237,6 +1237,12 @@ export async function onRequest(context) {
         }
         if (body.autoLearn === true) {
           const gate = checkLearnApplyAccess(wallet);
+          if (!gate.ok) {
+            return jsonResponse(gate.status, { ...gate, wallet }, resOpts);
+          }
+        }
+        if (body.strategyWeights) {
+          const gate = checkStrategyAccess('adaptive_meta', wallet);
           if (!gate.ok) {
             return jsonResponse(gate.status, { ...gate, wallet }, resOpts);
           }

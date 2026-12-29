@@ -310,10 +310,14 @@ export function SettingsModal({ open, state, wallet, onClose, onOpenWallet, onSa
           maxVolatilityD: round(clamp(draft.activeParams.maxVolatilityD, 3, 40), 1),
           maxOpenPositions: Math.round(clamp(draft.activeParams.maxOpenPositions, 1, 12)),
         },
-        strategyWeights:
-          totalRawWeight > 0
-            ? { nfi_x8: wNfi, trading_agents: wTa, jesse_trend: wJesse }
-            : FALLBACK_WEIGHTS,
+        ...(isStratLocked('adaptive_meta')
+          ? {}
+          : {
+              strategyWeights:
+                totalRawWeight > 0
+                  ? { nfi_x8: wNfi, trading_agents: wTa, jesse_trend: wJesse }
+                  : FALLBACK_WEIGHTS,
+            }),
       });
 
       if (ok) {
@@ -860,10 +864,22 @@ export function SettingsModal({ open, state, wallet, onClose, onOpenWallet, onSa
                 </div>
               )}
 
-              <div className="weight-summary-box">
+              <div className="weight-summary-box" style={isStratLocked('adaptive_meta') ? { opacity: 0.55 } : undefined}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 7 }}>
-                  <span className="setting-label">Normalized Ensemble Mix (sums to 100%)</span>
-                  <button type="button" className="btn btn-sm" onClick={handleEqualizeWeights}>
+                  <span className="setting-label">
+                    Normalized Ensemble Mix (sums to 100%)
+                    {isStratLocked('adaptive_meta') && (
+                      <span className="badge badge-amber" style={{ marginLeft: 6, fontSize: 9 }}>
+                        🔒 PRO
+                      </span>
+                    )}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={isStratLocked('adaptive_meta')}
+                    onClick={handleEqualizeWeights}
+                  >
                     Equalize (34/33/33)
                   </button>
                 </div>
@@ -888,7 +904,14 @@ export function SettingsModal({ open, state, wallet, onClose, onOpenWallet, onSa
                 </div>
               </div>
 
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 10,
+                  opacity: isStratLocked('adaptive_meta') ? 0.5 : 1,
+                }}
+              >
                 {STRATEGY_WEIGHT_META.map((item) => (
                   <div key={item.id} className="setting-field">
                     <div className="setting-label-row">
@@ -906,6 +929,7 @@ export function SettingsModal({ open, state, wallet, onClose, onOpenWallet, onSa
                         min={0}
                         max={100}
                         step={1}
+                        disabled={isStratLocked('adaptive_meta')}
                         value={draft.weightPct[item.id]}
                         onChange={(e) => updateWeight(item.id, Number(e.target.value))}
                       />
@@ -915,6 +939,7 @@ export function SettingsModal({ open, state, wallet, onClose, onOpenWallet, onSa
                         min={0}
                         max={100}
                         step={1}
+                        disabled={isStratLocked('adaptive_meta')}
                         value={draft.weightPct[item.id]}
                         onChange={(e) => updateWeight(item.id, Number(e.target.value))}
                       />

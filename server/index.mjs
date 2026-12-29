@@ -147,7 +147,7 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/paper/config' && req.method === 'POST') {
       const body = await readBody(req);
-      if (body.activeStrategy || body.autoLearn === true) {
+      if (body.activeStrategy || body.autoLearn === true || body.strategyWeights) {
         const wallet = await walletStore.getStatus(false);
         if (body.activeStrategy) {
           const gate = checkStrategyAccess(body.activeStrategy, wallet);
@@ -157,6 +157,12 @@ const server = http.createServer(async (req, res) => {
         }
         if (body.autoLearn === true) {
           const gate = checkLearnApplyAccess(wallet);
+          if (!gate.ok) {
+            return sendJson(res, gate.status, { ...gate, wallet });
+          }
+        }
+        if (body.strategyWeights) {
+          const gate = checkStrategyAccess('adaptive_meta', wallet);
           if (!gate.ok) {
             return sendJson(res, gate.status, { ...gate, wallet });
           }
