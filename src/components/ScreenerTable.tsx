@@ -1,4 +1,5 @@
-import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Search } from 'lucide-react';
+import { useState } from 'react';
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Flame, Search, Star } from 'lucide-react';
 import { ScreenerCoin, ScreenerResponse } from '../types/trading';
 import { fmtCompactUsd, fmtPct, fmtPrice, fmtRatingLabel, fmtStrategyShort } from '../utils/format';
 
@@ -13,6 +14,8 @@ export interface ScreenerQuery {
   limit: number;
 }
 
+type AiQuickFilter = 'ALL' | 'APPROVED' | 'LONG' | 'SHORT' | 'WATCHLIST';
+
 interface ScreenerTableProps {
   data: ScreenerResponse | null;
   loading: boolean;
@@ -20,6 +23,16 @@ interface ScreenerTableProps {
   onChangeQuery: (patch: Partial<ScreenerQuery>) => void;
   onSelectCoin: (coin: ScreenerCoin) => void;
   onQuickTrade: (coin: ScreenerCoin, side: 'LONG' | 'SHORT') => void;
+}
+
+function loadWatchlist(): string[] {
+  try {
+    const raw = localStorage.getItem('ks_watchlist');
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
 }
 
 export function ScreenerTable({
@@ -30,7 +43,35 @@ export function ScreenerTable({
   onSelectCoin,
   onQuickTrade,
 }: ScreenerTableProps) {
-  const coins = data?.coins || [];
+  const [aiFilter, setAiFilter] = useState<AiQuickFilter>('ALL');
+  const [watchlist, setWatchlist] = useState<string[]>(loadWatchlist);
+
+  const toggleWatch = (ticker: string) => {
+    setWatchlist((prev) => {
+      const next = prev.includes(ticker) ? prev.filter((t) => t !== ticker) : [...prev, ticker];
+      try {
+        localStorage.setItem('ks_watchlist', JSON.stringify(next));
+      } catch {
+        // ignore storage quota errors
+      }
+      return next;
+    });
+  };
+
+  const rawCoins = data?.coins || [];
+  const approvedCount = rawCoins.filter((c) => c.agent?.approved).length;
+  const longCount = rawCoins.filter((c) => c.agent?.signal === 'LONG').length;
+  const shortCount = rawCoins.filter((c) => c.agent?.signal === 'SHORT').length;
+  const watchCount = rawCoins.filter((c) => watchlist.includes(c.ticker)).length;
+
+  const coins = rawCoins.filter((c) => {
+    if (aiFilter === 'APPROVED') return Boolean(c.agent?.approved);
+    if (aiFilter === 'LONG') return c.agent?.signal === 'LONG';
+    if (aiFilter === 'SHORT') return c.agent?.signal === 'SHORT';
+    if (aiFilter === 'WATCHLIST') return watchlist.includes(c.ticker);
+    return true;
+  });
+
   const totalCount = data?.totalCount || 0;
   const totalPages = Math.max(1, Math.ceil(totalCount / query.limit));
   const startIdx = totalCount === 0 ? 0 : (query.page - 1) * query.limit + 1;
@@ -120,6 +161,45 @@ export function ScreenerTable({
             <option value="SELL">Sell</option>
             <option value="STRONG_SELL">Strong Sell</option>
           </select>
+
+          <div className="quick-filter-pills" role="group" aria-label="AI Signal Filters">
+            <button
+              type="button"
+              className={`filter-pill ${aiFilter === 'ALL' ? 'active' : ''}`}
+              onClick={() => setAiFilter('ALL')}
+            >
+              All ({rawCoins.length})
+            </button>
+            <button
+              type="button"
+              className={`filter-pill ${aiFilter === 'APPROVED' ? 'active-amber' : ''}`}
+              onClick={() => setAiFilter('APPROVED')}
+              title="Only pairs that pass Risk Gate and are approved by AI agents"
+            >
+              <Flame size={10} /> AI Approved ({approvedCount})
+            </button>
+            <button
+              type="button"
+              className={`filter-pill ${aiFilter === 'LONG' ? 'active-bull' : ''}`}
+              onClick={() => setAiFilter('LONG')}
+            >
+              LONG ({longCount})
+            </button>
+            <button
+              type="button"
+              className={`filter-pill ${aiFilter === 'SHORT' ? 'active-bear' : ''}`}
+              onClick={() => setAiFilter('SHORT')}
+            >
+              SHORT ({shortCount})
+            </button>
+            <button
+              type="button"
+              className={`filter-pill ${aiFilter === 'WATCHLIST' ? 'active-amber' : ''}`}
+              onClick={() => setAiFilter('WATCHLIST')}
+            >
+              <Star size={10} /> Watchlist ({watchCount})
+            </button>
+          </div>
         </div>
 
         <span className="mono" style={{ fontSize: 10.5, color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
@@ -177,16 +257,31 @@ export function ScreenerTable({
               const rsiClass = c.rsi >= 70 ? 'neg' : c.rsi <= 32 ? 'pos' : '';
               const sig = c.agent?.signal || 'HOLD';
               const sigBadge = sig === 'LONG' ? 'badge-bull' : sig === 'SHORT' ? 'badge-bear' : 'badge-neutral';
+              const isWatched = watchlist.includes(c.ticker);
 
               return (
                 <tr key={c.ticker} className="clickable" onClick={() => onSelectCoin(c)}>
                   <td>
-                    <span className="mono" style={{ fontWeight: 700, color: 'var(--text-primary)' }}>
-                      {c.name}
-                    </span>
-                    <span style={{ fontSize: 10, color: 'var(--text-muted)', marginLeft: 6 }}>
-                      {c.exchange}
-                    </span>
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                      <button
+                        type="button"
+                        className={`watch-star-btn ${isWatched ? 'watched' : ''}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleWatch(c.ticker);
+                        }}
+                        title={isWatched ? 'Remove from Watchlist' : 'Add to Watchlist'}
+                        aria-label={isWatched ? `Remove ${c.name} from watchlist` : `Add ${c.name} to watchlist`}
+                      >
+                        <Star size={11} fill={isWatched ? 'currentColor' : 'none'} />
+                      </button>
+                      <span className="mono" style={{ fontWeight: 700, color: 'var(--text-primary)' }}>
+                        {c.name}
+                      </span>
+                      <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>
+                        {c.exchange}
+                      </span>
+                    </div>
                   </td>
                   <td className="right mono" style={{ fontWeight: 600 }}>
                     ${fmtPrice(c.close)}
@@ -216,6 +311,11 @@ export function ScreenerTable({
                       <span className={`badge ${sigBadge}`}>
                         {sig} · {c.agent?.agentScore ?? 50}
                       </span>
+                      {c.agent?.approved && (
+                        <span className="badge badge-cyan" title="Passed all Risk Gate checks">
+                          ✓ PASS
+                        </span>
+                      )}
                       <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>
                         {fmtStrategyShort(c.agent?.leadStrategy || '')}
                       </span>

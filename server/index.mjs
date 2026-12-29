@@ -266,6 +266,71 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, auth, state });
     }
 
+    // === Global Paper Trading Leaderboard (Local Dev) ===
+    if (pathname === '/api/leaderboard' && req.method === 'GET') {
+      const wallet = await walletStore.getStatus(false);
+      const auth = authStore.getPublic();
+      const selfId = wallet.connected && wallet.address
+        ? `w:${wallet.address.toLowerCase()}`
+        : auth?.activeUser?.id
+        ? `u:${auth.activeUser.id}`
+        : 'local:default';
+      const list = globalThis.__ksLeaderboard || [];
+      const entries = list.map((e) => ({ ...e, isSelf: e.id === selfId }));
+      return sendJson(res, 200, { ok: true, entries, totalCount: entries.length });
+    }
+
+    if (pathname === '/api/leaderboard/publish' && req.method === 'POST') {
+      const body = await readBody(req);
+      const wallet = await walletStore.getStatus(false);
+      const auth = authStore.getPublic();
+      const pub = paperTrader.getPublicState();
+      const selfId = wallet.connected && wallet.address
+        ? `w:${wallet.address.toLowerCase()}`
+        : auth?.activeUser?.id
+        ? `u:${auth.activeUser.id}`
+        : 'local:default';
+      const cleanAlias = String(body.displayName || '').trim().slice(0, 24).replace(/[<>]/g, '');
+      const fallbackName =
+        auth?.activeUser?.name?.split(' ')[0] ||
+        (wallet.connected && wallet.address ? `${wallet.address.slice(0, 6)}…${wallet.address.slice(-4)}` : 'Local Trader');
+      const initial = pub.initialBalance || 100000;
+      const returnPct = Number((((pub.equity - initial) / initial) * 100).toFixed(2));
+      const entry = {
+        id: selfId,
+        displayName: cleanAlias || fallbackName,
+        tier: wallet.tier || 'free',
+        walletShort: wallet.connected && wallet.address ? `${wallet.address.slice(0, 6)}…${wallet.address.slice(-4)}` : null,
+        equity: Number(pub.equity.toFixed(2)),
+        returnPct,
+        winRate: Number((pub.analytics?.overall?.winRate ?? 0).toFixed(1)),
+        profitFactor: Number((pub.analytics?.overall?.profitFactor ?? 0).toFixed(2)),
+        trades: pub.closedTrades?.length ?? 0,
+        activeStrategy: pub.activeStrategy || 'adaptive_meta',
+        generation: pub.generations?.[0]?.generation ?? 0,
+        updatedAt: Date.now(),
+      };
+      const prev = Array.isArray(globalThis.__ksLeaderboard) ? globalThis.__ksLeaderboard.filter((e) => e.id !== selfId) : [];
+      prev.push(entry);
+      prev.sort((a, b) => b.returnPct - a.returnPct || b.trades - a.trades || b.updatedAt - a.updatedAt);
+      globalThis.__ksLeaderboard = prev.slice(0, 50);
+      const entries = globalThis.__ksLeaderboard.map((e) => ({ ...e, isSelf: e.id === selfId }));
+      return sendJson(res, 200, { ok: true, entry: { ...entry, isSelf: true }, entries });
+    }
+
+    if (pathname === '/api/leaderboard/remove' && req.method === 'POST') {
+      const wallet = await walletStore.getStatus(false);
+      const auth = authStore.getPublic();
+      const selfId = wallet.connected && wallet.address
+        ? `w:${wallet.address.toLowerCase()}`
+        : auth?.activeUser?.id
+        ? `u:${auth.activeUser.id}`
+        : 'local:default';
+      const prev = Array.isArray(globalThis.__ksLeaderboard) ? globalThis.__ksLeaderboard.filter((e) => e.id !== selfId) : [];
+      globalThis.__ksLeaderboard = prev;
+      return sendJson(res, 200, { ok: true, entries: prev });
+    }
+
     return sendJson(res, 404, { ok: false, error: `Route not found: ${pathname}` });
   } catch (err) {
     console.error('[API Error]', pathname, err);

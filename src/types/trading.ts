@@ -462,3 +462,19 @@ export interface PulseSentimentResponse {
   fetchedAt: number;
   cached: boolean;
 }
+
+export interface LeaderboardEntry {
+  id: string;
+  displayName: string;
+  tier: WalletTier;
+  walletShort?: string | null;
+  equity: number;
+  returnPct: number;
+  winRate: number;
+  profitFactor: number;
+  trades: number;
+  activeStrategy: StrategyId;
+  generation: number;
+  updatedAt: number;
+  isSelf?: boolean;
+}

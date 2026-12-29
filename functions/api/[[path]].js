@@ -1292,6 +1292,80 @@ export async function onRequest(context) {
       );
     }
 
+    // === Global Paper Trading Leaderboard ===
+    if (pathname === '/api/leaderboard' && request.method === 'GET') {
+      const { wallet } = await resolveWalletState(store, sid, env, false);
+      const selfId = wallet.connected && wallet.address
+        ? `w:${wallet.address.toLowerCase()}`
+        : auth?.activeUser?.id
+        ? `u:${auth.activeUser.id}`
+        : `s:${sid}`;
+      const raw = (await store.get('global:leaderboard', 'json')) || [];
+      const entries = Array.isArray(raw)
+        ? raw.map((e) => ({ ...e, isSelf: e.id === selfId }))
+        : [];
+      return jsonResponse(200, { ok: true, entries, totalCount: entries.length }, resOpts);
+    }
+
+    if (pathname === '/api/leaderboard/publish' && request.method === 'POST') {
+      const body = await readJsonBody(request);
+      const { wallet } = await resolveWalletState(store, sid, env, false);
+      const state = await loadState(store, sid, auth);
+      const pub = getPublicState(state);
+      const selfId = wallet.connected && wallet.address
+        ? `w:${wallet.address.toLowerCase()}`
+        : auth?.activeUser?.id
+        ? `u:${auth.activeUser.id}`
+        : `s:${sid}`;
+
+      const cleanAlias = String(body.displayName || '').trim().slice(0, 24).replace(/[<>]/g, '');
+      const fallbackName =
+        auth?.activeUser?.name?.split(' ')[0] ||
+        (wallet.connected && wallet.address ? `${wallet.address.slice(0, 6)}…${wallet.address.slice(-4)}` : `Trader-${sid.slice(0, 4).toUpperCase()}`);
+      const displayName = cleanAlias || fallbackName;
+      const initial = pub.initialBalance || 100000;
+      const returnPct = Number((((pub.equity - initial) / initial) * 100).toFixed(2));
+
+      const entry = {
+        id: selfId,
+        displayName,
+        tier: wallet.tier || 'free',
+        walletShort: wallet.connected && wallet.address ? `${wallet.address.slice(0, 6)}…${wallet.address.slice(-4)}` : null,
+        equity: Number(pub.equity.toFixed(2)),
+        returnPct,
+        winRate: Number((pub.analytics?.overall?.winRate ?? 0).toFixed(1)),
+        profitFactor: Number((pub.analytics?.overall?.profitFactor ?? 0).toFixed(2)),
+        trades: pub.closedTrades?.length ?? 0,
+        activeStrategy: pub.activeStrategy || 'adaptive_meta',
+        generation: pub.generations?.[0]?.generation ?? 0,
+        updatedAt: Date.now(),
+      };
+
+      const raw = (await store.get('global:leaderboard', 'json')) || [];
+      const list = Array.isArray(raw) ? raw.filter((e) => e.id !== selfId) : [];
+      list.push(entry);
+      list.sort((a, b) => b.returnPct - a.returnPct || b.trades - a.trades || b.updatedAt - a.updatedAt);
+      const trimmed = list.slice(0, 50);
+      await store.put('global:leaderboard', JSON.stringify(trimmed));
+
+      const entries = trimmed.map((e) => ({ ...e, isSelf: e.id === selfId }));
+      return jsonResponse(200, { ok: true, entry: { ...entry, isSelf: true }, entries }, resOpts);
+    }
+
+    if (pathname === '/api/leaderboard/remove' && request.method === 'POST') {
+      const { wallet } = await resolveWalletState(store, sid, env, false);
+      const selfId = wallet.connected && wallet.address
+        ? `w:${wallet.address.toLowerCase()}`
+        : auth?.activeUser?.id
+        ? `u:${auth.activeUser.id}`
+        : `s:${sid}`;
+      const raw = (await store.get('global:leaderboard', 'json')) || [];
+      const trimmed = Array.isArray(raw) ? raw.filter((e) => e.id !== selfId) : [];
+      await store.put('global:leaderboard', JSON.stringify(trimmed));
+      const entries = trimmed.map((e) => ({ ...e, isSelf: e.id === selfId }));
+      return jsonResponse(200, { ok: true, entries }, resOpts);
+    }
+
     return jsonResponse(404, { ok: false, error: `Route not found: ${pathname}` }, resOpts);
   } catch (err) {
     console.error('[API Error]', pathname, err);

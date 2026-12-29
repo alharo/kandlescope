@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { ExternalLink, Lock, Newspaper, Sparkles, X, TrendingUp, TrendingDown } from 'lucide-react';
+import { ExternalLink, Lock, Newspaper, Share2, Sparkles, X, TrendingUp, TrendingDown } from 'lucide-react';
 import { PulseSentimentResponse, ScreenerCoin, WalletState } from '../types/trading';
 import { fmtCompactUsd, fmtPct, fmtPrice, fmtRatingLabel, fmtStrategyShort, fmtUsd, toEnglishText } from '../utils/format';
+import { shareSignalCard } from '../utils/shareCard';
 
 interface CoinDetailModalProps {
   coin: ScreenerCoin | null;
@@ -9,9 +10,10 @@ interface CoinDetailModalProps {
   onClose: () => void;
   onPlaceOrder: (coin: ScreenerCoin, side: 'LONG' | 'SHORT', allocationUsd: number) => void;
   onOpenWallet: (highlight?: string) => void;
+  onNotify?: (msg: string) => void;
 }
 
-export function CoinDetailModal({ coin, wallet, onClose, onPlaceOrder, onOpenWallet }: CoinDetailModalProps) {
+export function CoinDetailModal({ coin, wallet, onClose, onPlaceOrder, onOpenWallet, onNotify }: CoinDetailModalProps) {
   const widgetRef = useRef<HTMLDivElement>(null);
   const [allocation, setAllocation] = useState(5000);
   const [sentiment, setSentiment] = useState<PulseSentimentResponse | null>(null);
@@ -109,6 +111,27 @@ export function CoinDetailModal({ coin, wallet, onClose, onPlaceOrder, onOpenWal
             </span>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            {ev && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                title="Download & copy shareable AI Signal Card PNG"
+                onClick={async () => {
+                  try {
+                    const mode = await shareSignalCard(ev);
+                    onNotify?.(
+                      mode === 'copied'
+                        ? `${coin.name} Signal Card downloaded & copied to clipboard!`
+                        : `${coin.name} Signal Card PNG downloaded!`
+                    );
+                  } catch {
+                    onNotify?.('Failed to generate Signal Card.');
+                  }
+                }}
+              >
+                <Share2 size={11} /> Share Card
+              </button>
+            )}
             <a
               href={`https://www.tradingview.com/chart/?symbol=${encodeURIComponent(coin.ticker)}`}
               target="_blank"

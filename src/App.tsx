@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, Brain, Coins, Radar, Wallet } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AlertTriangle, Brain, Coins, FlaskConical, Play, Radar, Sparkles, Trophy, Wallet, X } from 'lucide-react';
 import { HeaderBar } from './components/HeaderBar';
 import { LiveAgentAnimation } from './components/LiveAgentAnimation';
 import { LivePositionStage } from './components/LivePositionStage';
@@ -11,9 +11,11 @@ import { SettingsModal } from './components/SettingsModal';
 import { PaperPortfolio } from './components/PaperPortfolio';
 import { LearningLab } from './components/LearningLab';
 import { TokenTransparencyTab } from './components/TokenTransparencyTab';
+import { LeaderboardPanel } from './components/LeaderboardPanel';
 import { AuthState, PaperState, ScreenerCoin, ScreenerResponse, StrategyId, WalletState } from './types/trading';
+import { fireSignalNotification, requestAlertPermission } from './utils/alerts';
 
-type TabKey = 'screener' | 'portfolio' | 'learning' | 'token';
+type TabKey = 'screener' | 'portfolio' | 'learning' | 'leaderboard' | 'token';
 
 export default function App() {
   const [tab, setTab] = useState<TabKey>('screener');
@@ -31,6 +33,12 @@ export default function App() {
   const [walletHighlight, setWalletHighlight] = useState<string | null>(null);
   const [wallet, setWallet] = useState<WalletState | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [alertsEnabled, setAlertsEnabled] = useState<boolean>(() => localStorage.getItem('ks_alerts') === '1');
+  const [quickStartDismissed, setQuickStartDismissed] = useState<boolean>(
+    () => localStorage.getItem('ks_quickstart_dismissed') === '1'
+  );
+  const lastAlertedEventRef = useRef<string | null>(null);
+  const lastAlertedSignalsRef = useRef<Set<string>>(new Set());
 
   const [query, setQuery] = useState<ScreenerQuery>({
     search: '',
@@ -272,12 +280,160 @@ export default function App() {
     }
   };
 
-  const handleSelectTicker = (ticker: string) => {
+  const handleToggleAlerts = async () => {
+    if (!alertsEnabled) {
+      const granted = await requestAlertPermission();
+      setAlertsEnabled(true);
+      localStorage.setItem('ks_alerts', '1');
+      notify(
+        granted
+          ? 'Live Signal Alerts ON — sound & browser notifications enabled.'
+          : 'Live Signal Alerts ON — audio chime enabled (allow browser notifications for desktop popups).'
+      );
+    } else {
+      setAlertsEnabled(false);
+      localStorage.setItem('ks_alerts', '0');
+      notify('Live Signal Alerts muted.');
+    }
+  };
+
+  useEffect(() => {
+    if (!alertsEnabled || !state) return;
+
+    // 1. Alert on new trade execution / exit events
+    const latestEv = state.eventLog?.[0];
+    if (latestEv && latestEv.id !== lastAlertedEventRef.current) {
+      const isInitial = lastAlertedEventRef.current === null;
+      lastAlertedEventRef.current = latestEv.id;
+      if (!isInitial && ['OPEN_LONG', 'OPEN_SHORT', 'TP_HIT', 'SL_HIT', 'TRAIL_ARMED'].includes(latestEv.type)) {
+        const kind =
+          latestEv.type === 'OPEN_LONG' || latestEv.type === 'TP_HIT'
+            ? 'bull'
+            : latestEv.type === 'OPEN_SHORT' || latestEv.type === 'SL_HIT'
+            ? 'bear'
+            : 'neutral';
+        fireSignalNotification(`KandleScope · ${latestEv.type.replace('_', ' ')}`, latestEv.message, kind);
+      }
+    }
+
+    // 2. Alert on newly approved AI signals in pipelineSnapshots
+    const approvedNow = (state.pipelineSnapshots || []).filter((s) => s.approved);
+    const seen = lastAlertedSignalsRef.current;
+    if (seen.size === 0) {
+      approvedNow.forEach((s) => seen.add(`${s.ticker}:${s.verdict}`));
+      return;
+    }
+    for (const s of approvedNow) {
+      const key = `${s.ticker}:${s.verdict}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        fireSignalNotification(
+          `AI Signal: ${s.name} ${s.verdict.replace('APPROVE_', '')}`,
+          `Conviction ${s.conviction}% · Bull ${s.debate.bullScore} vs Bear ${s.debate.bearScore} · R:R ${s.trader.rrRatio}x`,
+          s.verdict === 'APPROVE_LONG' ? 'bull' : 'bear'
+        );
+        break;
+      }
+    }
+  }, [alertsEnabled, state]);
+
+  const dismissQuickStart = () => {
+    setQuickStartDismissed(true);
+    localStorage.setItem('ks_quickstart_dismissed', '1');
+  };
+
+  const handleQuickStartAutoTrade = async () => {
+    dismissQuickStart();
+    if (!state?.autoTrade) {
+      await updateConfig({ autoTrade: true });
+    }
+    await handleManualTick();
+  };
+
+  const handleSelectTicker = async (ticker: string) => {
     const match = screener?.coins.find((c) => c.ticker === ticker);
-    if (match) setSelectedCoin(match);
+    if (match) {
+      setSelectedCoin(match);
+      return;
+    }
+    // Lookup via screener search so Open Chart from Live Pipeline works for any pair
+    const rawSym = ticker.includes(':') ? ticker.split(':')[1] : ticker;
+    const baseSearch = rawSym.replace(/USDT$|USD$|BTC$/, '');
+    try {
+      const params = new URLSearchParams({ search: baseSearch, exchange: 'ALL', quote: 'ALL', limit: '20', page: '1' });
+      const res = await fetch(`/api/screener?${params.toString()}`);
+      if (res.ok) {
+        const json: ScreenerResponse = await res.json();
+        const found =
+          json.coins.find((c) => c.ticker === ticker) ||
+          json.coins.find((c) => c.name.toUpperCase() === rawSym.toUpperCase());
+        if (found) {
+          setSelectedCoin(found);
+          return;
+        }
+      }
+    } catch {
+      // Fallback below
+    }
+    // Final fallback: build coin modal view from pipeline snapshot so Open Chart never silently fails
+    const snap = state?.pipelineSnapshots?.find((s) => s.ticker === ticker);
+    if (snap) {
+      const [ex = 'BINANCE', nm = snap.name] = ticker.includes(':') ? ticker.split(':') : ['BINANCE', snap.name];
+      setSelectedCoin({
+        ticker,
+        exchange: ex,
+        name: nm,
+        description: snap.name,
+        close: snap.price,
+        open: snap.price,
+        high: snap.price,
+        low: snap.price,
+        change: snap.change ?? 0,
+        change5m: 0,
+        change15m: 0,
+        change1h: 0,
+        change4h: 0,
+        volume: 0,
+        quoteVolume: 0,
+        marketCap: null,
+        recommendAll: snap.recommendAll ?? 0,
+        recommendMA: snap.recommendAll ?? 0,
+        recommendOther: 0,
+        ratingLabel: 'NEUTRAL',
+        rsi: snap.rsi ?? 50,
+        rsi5m: snap.rsi ?? 50,
+        rsi15m: snap.rsi ?? 50,
+        rsi1h: snap.rsi ?? 50,
+        rsi4h: snap.rsi ?? 50,
+        macd: 0,
+        macdSignal: 0,
+        macd15m: 0,
+        macdSignal15m: 0,
+        macd1h: 0,
+        macdSignal1h: 0,
+        adx: snap.adx ?? 20,
+        adx1h: snap.adx ?? 20,
+        ema20: snap.price,
+        ema50: snap.price,
+        ema200: snap.price,
+        ema20_1h: snap.price,
+        ema50_1h: snap.price,
+        bbLower: snap.price * 0.96,
+        bbUpper: snap.price * 1.04,
+        sma20: snap.price,
+        volatilityD: 4,
+        atr: snap.price * 0.02,
+        agent: snap,
+      });
+    }
   };
 
   const warning = screener?.warning || state?.lastWarning;
+  const showQuickStart =
+    Boolean(state) &&
+    !quickStartDismissed &&
+    (state?.openPositions.length ?? 0) === 0 &&
+    (state?.closedTrades.length ?? 0) === 0;
 
   return (
     <div className="app-shell">
@@ -289,6 +445,8 @@ export default function App() {
         totalScreened={screener?.totalCount || state?.lastTotalMarketCount || 0}
         busyTick={busyTick}
         busyLearn={busyLearn}
+        alertsEnabled={alertsEnabled}
+        onToggleAlerts={handleToggleAlerts}
         onToggleAutoTrade={() => updateConfig({ autoTrade: !state?.autoTrade })}
         onToggleAutoLearn={() => updateConfig({ autoLearn: !state?.autoLearn })}
         onChangeStrategy={(s: StrategyId) => updateConfig({ activeStrategy: s })}
@@ -306,6 +464,47 @@ export default function App() {
         <div className="warn-banner">
           <AlertTriangle size={13} />
           <span>{warning}</span>
+        </div>
+      )}
+
+      {showQuickStart && (
+        <div className="quickstart-strip">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+            <Sparkles size={13} className="cyan" style={{ flexShrink: 0 }} />
+            <span style={{ fontSize: 11.5, color: 'var(--text-primary)' }}>
+              <strong>$100K AI Paper Desk ready.</strong> Launch in 1 click to see live multi-agent entries, equity curve &amp; self-learning:
+            </span>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+            <button
+              type="button"
+              className="btn btn-sm btn-bull"
+              disabled={busyTick}
+              onClick={handleQuickStartAutoTrade}
+            >
+              <Play size={11} /> Start AI Auto-Trade
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm btn-amber"
+              disabled={busySim}
+              onClick={() => {
+                dismissQuickStart();
+                handleSimulate();
+              }}
+            >
+              <FlaskConical size={11} /> Run Walk-Forward Demo
+            </button>
+            <button
+              type="button"
+              className="btn btn-icon"
+              onClick={dismissQuickStart}
+              title="Dismiss quick start"
+              aria-label="Dismiss quick start"
+            >
+              <X size={12} />
+            </button>
+          </div>
         </div>
       )}
 
@@ -338,6 +537,7 @@ export default function App() {
             totalScreened={screener?.totalCount || state?.lastTotalMarketCount || 0}
             tickCount={state?.tickCount || 0}
             onSelectCoinTicker={handleSelectTicker}
+            onNotify={notify}
           />
           <LivePositionStage
             openPositions={state?.openPositions || []}
@@ -381,6 +581,15 @@ export default function App() {
               <button
                 type="button"
                 role="tab"
+                aria-selected={tab === 'leaderboard'}
+                className={`tab-btn ${tab === 'leaderboard' ? 'active' : ''}`}
+                onClick={() => setTab('leaderboard')}
+              >
+                <Trophy size={13} /> Leaderboard
+              </button>
+              <button
+                type="button"
+                role="tab"
                 aria-selected={tab === 'token'}
                 className={`tab-btn ${tab === 'token' ? 'active' : ''}`}
                 onClick={() => setTab('token')}
@@ -408,8 +617,10 @@ export default function App() {
           {tab === 'portfolio' && state && (
             <PaperPortfolio
               state={state}
+              wallet={wallet}
               onClosePosition={handleClosePosition}
               onTightenStop={handleTightenStop}
+              onNotify={notify}
             />
           )}
 
@@ -425,6 +636,15 @@ export default function App() {
               onClosePosition={handleClosePosition}
               onOpenSettings={() => setSettingsOpen(true)}
               onOpenWallet={() => openWalletGate()}
+            />
+          )}
+
+          {tab === 'leaderboard' && state && (
+            <LeaderboardPanel
+              state={state}
+              wallet={wallet}
+              onOpenWallet={() => openWalletGate()}
+              onNotify={notify}
             />
           )}
 
@@ -447,6 +667,7 @@ export default function App() {
           setSelectedCoin(null);
           openWalletGate(msg);
         }}
+        onNotify={notify}
       />
 
       <SettingsModal
