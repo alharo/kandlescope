@@ -64,10 +64,20 @@ export function resolveGateConfig(env = {}) {
   const explorerUrl =
     String(env?.KANDLE_EXPLORER_URL || '').trim() ||
     (chainId === 8453 ? 'https://basescan.org' : DEFAULT_KANDLE_CONFIG.explorerUrl);
+  const blockscoutUrl =
+    chainId === 8453
+      ? 'https://base.blockscout.com'
+      : chainId === 84532
+      ? 'https://base-sepolia.blockscout.com'
+      : '';
   const tokenAddress = String(env?.KANDLE_TOKEN_ADDRESS || DEFAULT_KANDLE_CONFIG.tokenAddress).trim();
   const tokenSymbol = String(env?.KANDLE_TOKEN_SYMBOL || DEFAULT_KANDLE_CONFIG.tokenSymbol).trim();
   const proMin = Math.max(1, Number(env?.KANDLE_PRO_MIN || DEFAULT_KANDLE_CONFIG.proMin));
   const quantMin = Math.max(proMin, Number(env?.KANDLE_QUANT_MIN || DEFAULT_KANDLE_CONFIG.quantMin));
+  const dexBuyUrl = String(env?.KANDLE_DEX_BUY_URL || '').trim();
+  const lpLockUrl = String(env?.KANDLE_LP_LOCK_URL || '').trim();
+  const vestingUrl = String(env?.KANDLE_VESTING_URL || '').trim();
+  const treasuryAddress = String(env?.KANDLE_TREASURY_ADDRESS || '').trim();
 
   return {
     gateMode,
@@ -75,11 +85,16 @@ export function resolveGateConfig(env = {}) {
     chainName,
     rpcUrl,
     explorerUrl,
+    blockscoutUrl,
     tokenAddress,
     tokenSymbol,
     tokenDecimals: DEFAULT_KANDLE_CONFIG.tokenDecimals,
     proMin,
     quantMin,
+    dexBuyUrl,
+    lpLockUrl,
+    vestingUrl,
+    treasuryAddress,
     nonceTtlMs: DEFAULT_KANDLE_CONFIG.nonceTtlMs,
     balanceCacheTtlMs: DEFAULT_KANDLE_CONFIG.balanceCacheTtlMs,
   };
@@ -356,11 +371,16 @@ export function formatPublicWalletState(session, config, walkForwardRunsToday = 
     chainName: config.chainName,
     rpcUrl: config.rpcUrl,
     explorerUrl: config.explorerUrl,
+    blockscoutUrl: config.blockscoutUrl || '',
     tokenAddress: config.tokenAddress,
     tokenSymbol: config.tokenSymbol,
     tokenDecimals: config.tokenDecimals,
     proMin: config.proMin,
     quantMin: config.quantMin,
+    dexBuyUrl: config.dexBuyUrl || '',
+    lpLockUrl: config.lpLockUrl || '',
+    vestingUrl: config.vestingUrl || '',
+    treasuryAddress: config.treasuryAddress || '',
     balanceNumber: connected ? session.balanceNumber || 0 : 0,
     balanceFormatted: connected ? session.balanceFormatted || '0' : '0',
     tier,

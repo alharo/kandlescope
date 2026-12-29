@@ -404,11 +404,16 @@ export interface WalletState {
   chainName: string;
   rpcUrl: string;
   explorerUrl: string;
+  blockscoutUrl?: string;
   tokenAddress: string;
   tokenSymbol: string;
   tokenDecimals: number;
   proMin: number;
   quantMin: number;
+  dexBuyUrl?: string;
+  lpLockUrl?: string;
+  vestingUrl?: string;
+  treasuryAddress?: string;
   balanceNumber: number;
   balanceFormatted: string;
   tier: WalletTier;
