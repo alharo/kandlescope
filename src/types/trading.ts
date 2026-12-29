@@ -417,3 +417,21 @@ export interface WalletState {
   balanceCheckedAt: number | null;
   gateMode: 'off' | 'testnet' | 'mainnet';
 }
+
+export type AlertChannel = 'discord' | 'telegram' | 'webhook';
+
+export interface AlertConfigState {
+  unlocked: boolean;
+  enabled: boolean;
+  channel: AlertChannel;
+  hasWebhookUrl: boolean;
+  webhookUrlPreview: string;
+  hasTelegramToken: boolean;
+  telegramChatId: string;
+  minConviction: number;
+  notifyOnOpen: boolean;
+  notifyOnClose: boolean;
+  lastSentAt: number | null;
+  lastStatus: string | null;
+  sentCount: number;
+}
