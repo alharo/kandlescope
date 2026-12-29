@@ -14,6 +14,7 @@ import {
   applyConfigPatch,
 } from '../../server/engine/settings.mjs';
 import {
+  checkLearnApplyAccess,
   checkStrategyAccess,
   checkWalkForwardAccess,
   createNoncePayload,
@@ -1235,6 +1236,11 @@ export async function onRequest(context) {
     }
 
     if (pathname === '/api/learn/apply' && request.method === 'POST') {
+      const { wallet } = await resolveWalletState(store, sid, env, false);
+      const gate = checkLearnApplyAccess(wallet);
+      if (!gate.ok) {
+        return jsonResponse(gate.status, { ...gate, wallet }, resOpts);
+      }
       const state = await loadState(store, sid, auth);
       const { record } = learnAndApply(state, 'manual');
       pushEvent(

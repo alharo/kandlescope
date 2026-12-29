@@ -245,8 +245,12 @@ export default function App() {
     try {
       const res = await fetch('/api/learn/apply', { method: 'POST' });
       const json = await res.json();
+      if (json.wallet) setWallet(json.wallet);
       if (json.state) setState(json.state);
-      if (json.record) {
+      if (res.status === 403 && json.code === 'TOKEN_GATE_REQUIRED') {
+        notify(json.error || 'Analyze & Apply Best requires PRO or QUANT tier.');
+        openWalletGate(json.error);
+      } else if (json.record) {
         notify(`Applied Gen #${json.record.generation}! Best: ${json.record.bestStrategyName}`);
       }
     } finally {
@@ -669,7 +673,7 @@ export default function App() {
               onTightenStop={handleTightenStop}
               onClosePosition={handleClosePosition}
               onOpenSettings={() => setSettingsOpen(true)}
-              onOpenWallet={() => openWalletGate()}
+              onOpenWallet={(msg) => openWalletGate(msg)}
             />
           )}
 

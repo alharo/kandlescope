@@ -12,7 +12,7 @@ interface LearningLabProps {
   onTightenStop: (id: string) => void;
   onClosePosition: (id: string) => void;
   onOpenSettings: () => void;
-  onOpenWallet: () => void;
+  onOpenWallet: (msg?: string) => void;
 }
 
 export function LearningLab({
@@ -38,6 +38,7 @@ export function LearningLab({
   const usedRuns = wallet?.walkForwardRunsToday ?? 0;
   const isUnlimited = maxRuns >= 9999;
   const simQuotaReached = gateActive && !isUnlimited && usedRuns >= maxRuns;
+  const learnApplyLocked = gateActive && wallet?.tier !== 'pro' && wallet?.tier !== 'quant';
 
   return (
     <div className="learn-split">
@@ -53,7 +54,7 @@ export function LearningLab({
                   type="button"
                   className="btn btn-sm"
                   style={{ padding: '1px 6px', fontSize: 9.5, marginLeft: 4 }}
-                  onClick={onOpenWallet}
+                  onClick={() => onOpenWallet()}
                   title="Daily Walk-Forward Simulation quota based on your $KANDLE tier"
                 >
                   {simQuotaReached && <Lock size={9} />}
@@ -70,15 +71,32 @@ export function LearningLab({
                 type="button"
                 className="btn btn-sm btn-amber"
                 disabled={busySim || busyLearn}
-                onClick={simQuotaReached ? onOpenWallet : onSimulate}
+                onClick={simQuotaReached ? () => onOpenWallet() : onSimulate}
                 title={simQuotaReached ? 'Daily Walk-Forward limit reached — connect wallet with $KANDLE to unlock' : 'Run walk-forward simulation'}
               >
                 {simQuotaReached ? <Lock size={11} /> : <FlaskConical size={11} className={busySim ? 'spin' : ''} />}
                 {busySim ? 'Simulating...' : simQuotaReached ? 'Unlock More Sims' : 'Walk-Forward Sim'}
               </button>
-              <button type="button" className="btn btn-sm btn-primary" disabled={busyLearn || busySim} onClick={onLearnApply}>
-                <Zap size={11} className={busyLearn ? 'spin' : ''} />
-                {busyLearn ? 'Analyzing...' : 'Analyze & Apply Best'}
+              <button
+                type="button"
+                className={`btn btn-sm ${learnApplyLocked ? '' : 'btn-primary'}`}
+                disabled={busyLearn || busySim}
+                onClick={
+                  learnApplyLocked
+                    ? () =>
+                        onOpenWallet(
+                          `Analyze & Apply Best requires PRO or QUANT tier (hold >= ${(wallet?.proMin ?? 10000).toLocaleString('en-US')} $${wallet?.tokenSymbol || 'KANDLE'}). Connect your wallet to unlock.`
+                        )
+                    : onLearnApply
+                }
+                title={
+                  learnApplyLocked
+                    ? 'PRO / QUANT feature — connect wallet with $KANDLE to unlock Analyze & Apply Best'
+                    : 'Analyze trade history and apply best learned parameters'
+                }
+              >
+                {learnApplyLocked ? <Lock size={11} /> : <Zap size={11} className={busyLearn ? 'spin' : ''} />}
+                {busyLearn ? 'Analyzing...' : learnApplyLocked ? 'Analyze & Apply (PRO)' : 'Analyze & Apply Best'}
               </button>
             </div>
           </div>

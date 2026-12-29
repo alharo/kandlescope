@@ -429,3 +429,15 @@ export function checkWalkForwardAccess(walletState) {
     error: `Daily Walk-Forward Simulation limit reached (${used}/${maxRuns}). Hold >= ${nextMin.toLocaleString('en-US')} $${walletState.tokenSymbol} to unlock ${nextTier.toUpperCase()} tier.`,
   };
 }
+
+export function checkLearnApplyAccess(walletState) {
+  if (!walletState || walletState.gateMode === 'off') return { ok: true };
+  if (walletState.tier === 'pro' || walletState.tier === 'quant') return { ok: true };
+  return {
+    ok: false,
+    status: 403,
+    code: 'TOKEN_GATE_REQUIRED',
+    requiredTier: 'pro',
+    error: `Analyze & Apply Best requires PRO or QUANT tier (hold >= ${walletState.proMin.toLocaleString('en-US')} $${walletState.tokenSymbol}). Connect your wallet to unlock.`,
+  };
+}

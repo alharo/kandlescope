@@ -5,7 +5,7 @@ import { evaluateCoin } from './engine/tradingAgents.mjs';
 import { paperTrader } from './engine/paperTrader.mjs';
 import { authStore } from './services/auth.mjs';
 import { walletStore } from './services/walletStore.mjs';
-import { checkStrategyAccess, checkWalkForwardAccess, enforceStrategyAccess } from './services/walletGate.mjs';
+import { checkLearnApplyAccess, checkStrategyAccess, checkWalkForwardAccess, enforceStrategyAccess } from './services/walletGate.mjs';
 import { alertStore } from './services/alertStore.mjs';
 import { checkQuantAlertAccess } from './services/alertWebhook.mjs';
 import { checkPulseSentimentAccess, fetchPulseSentiment } from './services/pulseSentiment.mjs';
@@ -164,6 +164,11 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === '/api/learn/apply' && req.method === 'POST') {
+      const wallet = await walletStore.getStatus(false);
+      const gate = checkLearnApplyAccess(wallet);
+      if (!gate.ok) {
+        return sendJson(res, gate.status, { ...gate, wallet });
+      }
       const result = paperTrader.triggerLearn('manual');
       return sendJson(res, 200, { ok: true, ...result });
     }
