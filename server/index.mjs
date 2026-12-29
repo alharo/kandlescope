@@ -8,6 +8,7 @@ import { walletStore } from './services/walletStore.mjs';
 import { checkStrategyAccess, checkWalkForwardAccess } from './services/walletGate.mjs';
 import { alertStore } from './services/alertStore.mjs';
 import { checkQuantAlertAccess } from './services/alertWebhook.mjs';
+import { checkPulseSentimentAccess, fetchPulseSentiment } from './services/pulseSentiment.mjs';
 
 const PORT = Number(process.env.PORT || 3001);
 
@@ -223,6 +224,18 @@ const server = http.createServer(async (req, res) => {
       }
       const result = await alertStore.sendTest(wallet);
       return sendJson(res, result.ok ? 200 : 400, { ...result, wallet });
+    }
+
+    // === QUANT PulseScope Live Crypto Sentiment ===
+    if (pathname === '/api/sentiment' && req.method === 'GET') {
+      const wallet = await walletStore.getStatus(false);
+      const gate = checkPulseSentimentAccess(wallet);
+      if (!gate.ok) {
+        return sendJson(res, gate.status, { ...gate, wallet });
+      }
+      const symbol = url.searchParams.get('symbol') || 'BTC';
+      const data = await fetchPulseSentiment(symbol);
+      return sendJson(res, 200, data);
     }
 
     // === Google Sign-In ===

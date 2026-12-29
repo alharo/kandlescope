@@ -435,3 +435,30 @@ export interface AlertConfigState {
   lastStatus: string | null;
   sentCount: number;
 }
+
+export interface PulseSentimentHeadline {
+  title: string;
+  link: string;
+  source: string;
+  publishedAt: number | null;
+  score: number;
+  sentiment: 'BULLISH' | 'NEUTRAL' | 'BEARISH';
+}
+
+export interface PulseSentimentResponse {
+  ok: boolean;
+  engine: string;
+  symbol: string;
+  query: string;
+  score: number;
+  label: 'BULLISH' | 'NEUTRAL' | 'BEARISH';
+  counts: {
+    bullish: number;
+    neutral: number;
+    bearish: number;
+    total: number;
+  };
+  headlines: PulseSentimentHeadline[];
+  fetchedAt: number;
+  cached: boolean;
+}

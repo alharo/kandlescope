@@ -440,8 +440,13 @@ export default function App() {
 
       <CoinDetailModal
         coin={selectedCoin}
+        wallet={wallet}
         onClose={() => setSelectedCoin(null)}
         onPlaceOrder={handlePlaceOrder}
+        onOpenWallet={(msg) => {
+          setSelectedCoin(null);
+          openWalletGate(msg);
+        }}
       />
 
       <SettingsModal
