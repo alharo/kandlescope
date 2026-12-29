@@ -1158,13 +1158,39 @@ export async function onRequest(context) {
       const nonceRecord = await store.get(`sess:${sid}:wallet_nonce`);
       await store.delete(`sess:${sid}:wallet_nonce`);
 
+      const extraDomains = String(env?.KANDLE_ALLOWED_DOMAINS || '')
+        .split(',')
+        .map((d) => d.trim().toLowerCase())
+        .filter(Boolean);
+      const allowedDomains = new Set([
+        url.host.toLowerCase(),
+        'kandlescope.pages.dev',
+        'kandlescope.web.app',
+        'kandlescope.firebaseapp.com',
+        ...extraDomains,
+      ]);
+
+      let expectedDomain = url.host;
+      const originHeader = request.headers.get('Origin') || '';
+      if (originHeader) {
+        try {
+          const originHost = new URL(originHeader).host;
+          const lower = originHost.toLowerCase();
+          if (allowedDomains.has(lower) || lower.endsWith('.kandlescope.pages.dev')) {
+            expectedDomain = originHost;
+          }
+        } catch {
+          // keep url.host fallback
+        }
+      }
+
       const result = await verifyWalletSignatureAndBalance({
         address: body.address,
         message: body.message,
         signature: body.signature,
         nonceRecord,
         sessionId: sid,
-        expectedDomain: url.host,
+        expectedDomain,
         config,
       });
 
