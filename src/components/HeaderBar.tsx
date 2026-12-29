@@ -1,11 +1,12 @@
-import { Activity, Brain, Play, Pause, RefreshCw, RotateCcw, Radar, SlidersHorizontal } from 'lucide-react';
-import { AuthState, PaperState, StrategyId } from '../types/trading';
+import { Activity, Brain, Play, Pause, RefreshCw, RotateCcw, Radar, SlidersHorizontal, Wallet } from 'lucide-react';
+import { AuthState, PaperState, StrategyId, WalletState } from '../types/trading';
 import { fmtPct, fmtUsd, fmtStrategyShort } from '../utils/format';
 import { GoogleLogo } from './GoogleAuthModal';
 
 interface HeaderBarProps {
   state: PaperState | null;
   auth: AuthState | null;
+  wallet: WalletState | null;
   screenerSource: string;
   totalScreened: number;
   busyTick: boolean;
@@ -17,11 +18,13 @@ interface HeaderBarProps {
   onReset: () => void;
   onOpenSettings: () => void;
   onOpenAuth: () => void;
+  onOpenWallet: () => void;
 }
 
 export function HeaderBar({
   state,
   auth,
+  wallet,
   screenerSource,
   totalScreened,
   busyTick,
@@ -33,6 +36,7 @@ export function HeaderBar({
   onReset,
   onOpenSettings,
   onOpenAuth,
+  onOpenWallet,
 }: HeaderBarProps) {
   const equity = state?.equity ?? 100000;
   const cash = state?.cash ?? 100000;
@@ -44,6 +48,14 @@ export function HeaderBar({
   const pf = state?.analytics?.overall?.profitFactor ?? 0;
   const gen = state?.generations?.[0]?.generation ?? 0;
   const bestStrat = state?.analytics?.bestStrategyId ?? 'adaptive_meta';
+  const gateActive = wallet ? wallet.gateMode !== 'off' : false;
+  const allowedStrategies = wallet?.entitlements?.allowedStrategies || [
+    'nfi_x8',
+    'jesse_trend',
+    'trading_agents',
+    'adaptive_meta',
+  ];
+  const isStratLocked = (id: StrategyId) => gateActive && !allowedStrategies.includes(id);
 
   const isTV = screenerSource === 'tradingview';
   const sourceText = isTV
@@ -79,9 +91,13 @@ export function HeaderBar({
             value={state?.activeStrategy || 'adaptive_meta'}
             onChange={(e) => onChangeStrategy(e.target.value as StrategyId)}
           >
-            <option value="adaptive_meta">Meta-Agent (Self-Learned)</option>
+            <option value="adaptive_meta">
+              {isStratLocked('adaptive_meta') ? '🔒 ' : ''}Meta-Agent (Self-Learned)
+            </option>
             <option value="nfi_x8">NFI-X8 (Freqtrade)</option>
-            <option value="trading_agents">TradingAgents (5-Stage)</option>
+            <option value="trading_agents">
+              {isStratLocked('trading_agents') ? '🔒 ' : ''}TradingAgents (5-Stage)
+            </option>
             <option value="jesse_trend">Jesse Trend + ATR Trail</option>
           </select>
 
@@ -133,6 +149,30 @@ export function HeaderBar({
           >
             <RotateCcw size={11} />
             Reset
+          </button>
+
+          <button
+            type="button"
+            className={`btn ${
+              wallet?.connected
+                ? wallet.tier === 'quant'
+                  ? 'btn-primary'
+                  : wallet.tier === 'pro'
+                  ? 'btn-bull'
+                  : ''
+                : ''
+            }`}
+            onClick={onOpenWallet}
+            title={
+              wallet?.connected && wallet.address
+                ? `${wallet.address} · ${wallet.balanceFormatted} $${wallet.tokenSymbol} (${wallet.tier.toUpperCase()})`
+                : 'Connect EVM wallet to verify $KANDLE balance & unlock PRO/QUANT tiers'
+            }
+          >
+            <Wallet size={11} />
+            {wallet?.connected && wallet.address
+              ? `${wallet.tier.toUpperCase()} · ${wallet.address.slice(0, 5)}…${wallet.address.slice(-3)}`
+              : 'Connect Wallet'}
           </button>
 
           {auth?.activeUser ? (

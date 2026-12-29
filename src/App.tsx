@@ -6,10 +6,11 @@ import { LivePositionStage } from './components/LivePositionStage';
 import { ScreenerQuery, ScreenerTable } from './components/ScreenerTable';
 import { CoinDetailModal } from './components/CoinDetailModal';
 import { GoogleAuthModal } from './components/GoogleAuthModal';
+import { WalletModal } from './components/WalletModal';
 import { SettingsModal } from './components/SettingsModal';
 import { PaperPortfolio } from './components/PaperPortfolio';
 import { LearningLab } from './components/LearningLab';
-import { AuthState, PaperState, ScreenerCoin, ScreenerResponse, StrategyId } from './types/trading';
+import { AuthState, PaperState, ScreenerCoin, ScreenerResponse, StrategyId, WalletState } from './types/trading';
 
 type TabKey = 'screener' | 'portfolio' | 'learning';
 
@@ -25,6 +26,9 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
   const [auth, setAuth] = useState<AuthState | null>(null);
+  const [walletOpen, setWalletOpen] = useState(false);
+  const [walletHighlight, setWalletHighlight] = useState<string | null>(null);
+  const [wallet, setWallet] = useState<WalletState | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   const [query, setQuery] = useState<ScreenerQuery>({
@@ -94,10 +98,29 @@ export default function App() {
     }
   }, []);
 
+  const fetchWallet = useCallback(async () => {
+    try {
+      const res = await fetch('/api/wallet/status');
+      if (res.ok) {
+        const json: WalletState = await res.json();
+        setWallet(json);
+      }
+    } catch {
+      // Backend may still be starting
+    }
+  }, []);
+
+  const openWalletGate = useCallback((message?: string) => {
+    setWalletHighlight(message || null);
+    fetchWallet();
+    setWalletOpen(true);
+  }, [fetchWallet]);
+
   useEffect(() => {
     fetchState();
     fetchAuth();
-  }, [fetchState, fetchAuth]);
+    fetchWallet();
+  }, [fetchState, fetchAuth, fetchWallet]);
 
   const pollIntervalMs = state?.tickIntervalMs ?? 8000;
   useEffect(() => {
@@ -125,13 +148,19 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(patch),
       });
+      const json = await res.json().catch(() => ({}));
+      if (json.wallet) setWallet(json.wallet);
       if (res.ok) {
-        const json = await res.json();
         setState(json.state);
         fetchScreener(query);
         return true;
       }
-      notify('Failed to update AI settings.');
+      if (res.status === 403 && json.code === 'TOKEN_GATE_REQUIRED') {
+        notify(json.error || 'Connect wallet with $KANDLE to unlock this strategy.');
+        openWalletGate(json.error);
+        return false;
+      }
+      notify(json.error || 'Failed to update AI settings.');
       return false;
     } catch {
       notify('Failed to update AI settings.');
@@ -217,8 +246,12 @@ export default function App() {
         body: JSON.stringify({ rounds: 18 }),
       });
       const json = await res.json();
+      if (json.wallet) setWallet(json.wallet);
       if (json.state) setState(json.state);
-      if (json.ok) {
+      if (res.status === 403 && json.code === 'TOKEN_GATE_REQUIRED') {
+        notify(json.error || 'Daily Walk-Forward limit reached.');
+        openWalletGate(json.error);
+      } else if (json.ok) {
         notify(`Simulated ${json.count} trades → Gen #${json.generation.generation} (${json.generation.bestStrategyName} leads).`);
         setTab('learning');
       } else {
@@ -250,6 +283,7 @@ export default function App() {
       <HeaderBar
         state={state}
         auth={auth}
+        wallet={wallet}
         screenerSource={screener?.source || state?.lastSource || 'tradingview'}
         totalScreened={screener?.totalCount || state?.lastTotalMarketCount || 0}
         busyTick={busyTick}
@@ -264,6 +298,7 @@ export default function App() {
           fetchAuth();
           setAuthOpen(true);
         }}
+        onOpenWallet={() => openWalletGate()}
       />
 
       {warning && (
@@ -371,6 +406,7 @@ export default function App() {
           {tab === 'learning' && state && (
             <LearningLab
               state={state}
+              wallet={wallet}
               busyLearn={busyLearn}
               busySim={busySim}
               onLearnApply={handleLearnApply}
@@ -378,6 +414,7 @@ export default function App() {
               onTightenStop={handleTightenStop}
               onClosePosition={handleClosePosition}
               onOpenSettings={() => setSettingsOpen(true)}
+              onOpenWallet={() => openWalletGate()}
             />
           )}
         </section>
@@ -403,6 +440,21 @@ export default function App() {
         onUpdated={(nextAuth, nextState) => {
           setAuth(nextAuth);
           if (nextState) setState(nextState);
+        }}
+        onNotify={notify}
+      />
+
+      <WalletModal
+        open={walletOpen}
+        wallet={wallet}
+        highlightMessage={walletHighlight}
+        onClose={() => {
+          setWalletOpen(false);
+          setWalletHighlight(null);
+        }}
+        onUpdated={(nextWallet) => {
+          setWallet(nextWallet);
+          if (nextWallet.connected) setWalletHighlight(null);
         }}
         onNotify={notify}
       />

@@ -4,6 +4,8 @@ import { scanTradingView } from './services/tradingview.mjs';
 import { evaluateCoin } from './engine/tradingAgents.mjs';
 import { paperTrader } from './engine/paperTrader.mjs';
 import { authStore } from './services/auth.mjs';
+import { walletStore } from './services/walletStore.mjs';
+import { checkStrategyAccess, checkWalkForwardAccess } from './services/walletGate.mjs';
 
 const PORT = Number(process.env.PORT || 3001);
 
@@ -126,6 +128,13 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/paper/config' && req.method === 'POST') {
       const body = await readBody(req);
+      if (body.activeStrategy) {
+        const wallet = await walletStore.getStatus(false);
+        const gate = checkStrategyAccess(body.activeStrategy, wallet);
+        if (!gate.ok) {
+          return sendJson(res, gate.status, { ...gate, wallet });
+        }
+      }
       const state = paperTrader.updateConfig(body);
       return sendJson(res, 200, { ok: true, state });
     }
@@ -141,10 +150,42 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === '/api/learn/simulate' && req.method === 'POST') {
+      const wallet = await walletStore.getStatus(false);
+      const gate = checkWalkForwardAccess(wallet);
+      if (!gate.ok) {
+        return sendJson(res, gate.status, { ...gate, wallet });
+      }
       const body = await readBody(req);
       const rounds = Math.max(6, Math.min(36, Number(body.rounds || 18)));
       const result = await paperTrader.runWalkForwardSimulation(rounds);
-      return sendJson(res, result.ok ? 200 : 400, result);
+      if (result.ok) {
+        walletStore.incrementWalkForwardRunsToday();
+      }
+      const nextWallet = await walletStore.getStatus(false);
+      return sendJson(res, result.ok ? 200 : 400, { ...result, wallet: nextWallet });
+    }
+
+    // === Wallet Connect & $KANDLE Token Gating ===
+    if (pathname === '/api/wallet/status' && req.method === 'GET') {
+      const forceRefresh = url.searchParams.get('refresh') === '1';
+      const wallet = await walletStore.getStatus(forceRefresh);
+      return sendJson(res, 200, wallet);
+    }
+
+    if (pathname === '/api/wallet/nonce' && req.method === 'POST') {
+      const payload = walletStore.issueNonce();
+      return sendJson(res, 200, { ok: true, ...payload });
+    }
+
+    if (pathname === '/api/wallet/verify' && req.method === 'POST') {
+      const body = await readBody(req);
+      const result = await walletStore.verify(body);
+      return sendJson(res, result.ok ? 200 : result.status || 400, result);
+    }
+
+    if (pathname === '/api/wallet/disconnect' && req.method === 'POST') {
+      const wallet = walletStore.disconnect();
+      return sendJson(res, 200, { ok: true, wallet });
     }
 
     // === Google Sign-In ===

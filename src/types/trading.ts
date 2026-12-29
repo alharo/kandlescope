@@ -385,3 +385,35 @@ export interface AuthState {
   clientIdManagedByEnv: boolean;
   activeUser: AuthUser | null;
 }
+
+export type WalletTier = 'free' | 'pro' | 'quant';
+
+export interface WalletEntitlements {
+  tier: WalletTier;
+  allowedStrategies: StrategyId[];
+  maxWalkForwardRunsPerDay: number;
+  minPollIntervalMs: number;
+  webhookAlertsEnabled: boolean;
+  pulseScopeSentimentEnabled: boolean;
+}
+
+export interface WalletState {
+  connected: boolean;
+  address: string | null;
+  chainId: number;
+  chainName: string;
+  rpcUrl: string;
+  explorerUrl: string;
+  tokenAddress: string;
+  tokenSymbol: string;
+  tokenDecimals: number;
+  proMin: number;
+  quantMin: number;
+  balanceNumber: number;
+  balanceFormatted: string;
+  tier: WalletTier;
+  entitlements: WalletEntitlements;
+  walkForwardRunsToday: number;
+  balanceCheckedAt: number | null;
+  gateMode: 'off' | 'testnet' | 'mainnet';
+}
